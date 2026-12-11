@@ -46,9 +46,14 @@ jobs:
             grep -F "return self.interpreter.build_target(self.current_node, args, kwargs, SharedModule)" "$mesonpy"
             sed -i "s/args, kwargs, SharedModule)/args, kwargs, __import__(\"mesonbuild.build\", fromlist=[\"StaticLibrary\"]).StaticLibrary)/" "$mesonpy"
             sed -i "s/kwargs\[\x27name_suffix\x27\] = target_suffix/kwargs[\x27name_suffix\x27] = \"a\"/" "$mesonpy"
-            printf "#!/bin/bash\nexec bash \"\$@\"\n" > /tmp/ape-run
+            printf "#!/bin/bash\n\"\$@\"\n" > /tmp/ape-run
             chmod +x /tmp/ape-run
-            printf "[binaries]\nc = \047%s\047\ncpp = \047%s\047\nar = \047%s\047\npython = \047%s/bin/python3.12\047\nexe_wrapper = \047/tmp/ape-run\047\n[host_machine]\nsystem = \047linux\047\ncpu_family = \047%s\047\ncpu = \047%s\047\nendian = \047little\047\n[properties]\nneeds_exe_wrapper = true\n" "$CC" "$CXX" "/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-linux-cosmo-ar" "$prefix" "$TARGET_ARCH" "$TARGET_ARCH" > /tmp/cross.ini
+            printf "[binaries]\nc = \047%s\047\ncpp = \047%s\047\nar = \047%s\047\npython = \047%s/bin/python3.12\047\nexe_wrapper = \047/tmp/ape-run\047\n[host_machine]\nsystem = \047linux\047\ncpu_family = \047%s\047\ncpu = \047%s\047\nendian = \047little\047\n[properties]\nneeds_exe_wrapper = true\n" "$CC" "$CXX" "/usr/bin/ar" "$prefix" "$TARGET_ARCH" "$TARGET_ARCH" > /tmp/cross.ini
+            printf "int main(void){return 0;}\n" > /tmp/sanity.c
+            "$CC" /tmp/sanity.c -o /tmp/sanity.com
+            /tmp/ape-run /tmp/sanity.com
+            /usr/bin/ar --version
+            cat /tmp/cross.ini
             unset CC CXX
             trap "cp -a build/meson-logs /output/ 2>/dev/null || true" EXIT
             python vendored-meson/meson/meson.py setup build --cross-file=/tmp/cross.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
