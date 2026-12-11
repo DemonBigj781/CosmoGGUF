@@ -47,12 +47,33 @@ abi3=true
 pointer_width=64
 suppress_build_script_link_lines=true
 EOF
+# PyO3's target-lexicon cannot parse our custom target name. Normalize it
+# only inside the build-script parser. Cargo still uses the Cosmo target JSON
+# and the next stage links against Cosmopolitan's explicit static libpython.
+git clone --depth 1 --branch v0.23.5 https://github.com/PyO3/pyo3.git "$output/pyo3"
+git -C "$output/pyo3" rev-parse HEAD > "$output/pyo3-revision.txt"
+python3 - "$output/pyo3/pyo3-build-config/src/impl_.rs" <<'PY'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1])
+text = source.read_text()
+anchor = "pub fn target_triple_from_env() -> Triple {\n"
+assert text.count(anchor) == 1, "PyO3 target parser moved"
+shim = """    if let Ok(target) = env::var("TARGET") {
+        if target == "x86_64-unknown-cosmo" && env::var_os("PYO3_CONFIG_FILE").is_some() {
+            return "x86_64-unknown-unknown".parse().expect("valid PyO3 target alias");
+        }
+    }
+"""
+source.write_text(text.replace(anchor, anchor + shim, 1))
+PY
 export PYO3_CONFIG_FILE="$output/pyo3-cosmo.cfg"
 export PYO3_CROSS=1
 export CC_x86_64_unknown_cosmo="$cc"
 export CARGO_TARGET_X86_64_UNKNOWN_COSMO_LINKER="$cc"
 export RUSTFLAGS="--cfg cosmo"
 cargo "+$nightly" build -Zjson-target-spec -Z build-std=std,panic_abort,panic_unwind \
+    --config "patch.crates-io.pyo3-build-config.path='$output/pyo3/pyo3-build-config'" \
     --release --target "$spec" --target-dir "$output/target"
 archive="$output/target/x86_64-unknown-cosmo/release/libsafetensors_rust.a"
 test -s "$archive"
