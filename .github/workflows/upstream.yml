@@ -31,3 +31,24 @@ jobs:
         with:
           name: upstream-dependencies
           path: dependency-inventory.txt
+      - name: Install Nuitka build tools
+        run: sudo apt-get update && sudo apt-get install -y patchelf
+      - name: Compile upstream converter with Nuitka
+        run: |
+          python -m nuitka --standalone --assume-yes-for-downloads --output-dir="$GITHUB_WORKSPACE/nuitka-build" --report="$GITHUB_WORKSPACE/nuitka-report.xml" upstream/llama.cpp/convert_hf_to_gguf.py
+      - name: Smoke test compiled converter
+        run: |
+          find nuitka-build -maxdepth 2 -type f -name 'convert_hf_to_gguf.bin' -print
+          ./nuitka-build/convert_hf_to_gguf.dist/convert_hf_to_gguf.bin --help
+      - name: Upload compilation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuitka-report
+          path: nuitka-report.xml
+      - name: Package Linux feasibility build
+        run: tar -czf converter-linux.tar.gz -C nuitka-build convert_hf_to_gguf.dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converter-linux-feasibility
+          path: converter-linux.tar.gz
