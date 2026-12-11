@@ -2,6 +2,8 @@
 # Run on the native CI host with Cargo and sccache available.
 set -euo pipefail
 output=$(realpath "$1")
+arch=${2:-x86_64}
+case "$arch" in x86_64|aarch64) ;; *) echo "Unsupported target: $arch" >&2; exit 2;; esac
 test "$(uname -m)" = x86_64
 mkdir -p "$output/bootstrap/src" "$output/site/safetensors"
 cd "$output"
@@ -24,11 +26,11 @@ extern crate cosmo_compat as _;
 fn main() {}
 EOF
 cargo build --release --manifest-path bootstrap/Cargo.toml
-spec=$(find "$HOME/.cache/cargo-cosmo" "$output/bootstrap/target" -type f -name x86_64-unknown-cosmo.json -print -quit)
+spec=$(find "$HOME/.cache/cargo-cosmo" "$output/bootstrap/target" -type f -name "$arch-unknown-cosmo.json" -print -quit)
 test -s "$spec"
 nightly=$(rustup toolchain list | awk '/^nightly-/{print $1; exit}')
 test -n "$nightly"
-cc="$HOME/.cache/cargo-cosmo/cosmocc/bin/x86_64-unknown-cosmo-cc"
+cc="$HOME/.cache/cargo-cosmo/cosmocc/bin/$arch-unknown-cosmo-cc"
 test -x "$cc"
 printf 'Target: %s\n' "$spec"
 rustc "+$nightly" --version
@@ -60,8 +62,15 @@ text = source.read_text()
 anchor = "pub fn target_triple_from_env() -> Triple {\n"
 assert text.count(anchor) == 1, "PyO3 target parser moved"
 shim = """    if let Ok(target) = env::var("TARGET") {
-        if target == "x86_64-unknown-cosmo" && env::var_os("PYO3_CONFIG_FILE").is_some() {
-            return "x86_64-unknown-unknown".parse().expect("valid PyO3 target alias");
+        if env::var_os("PYO3_CONFIG_FILE").is_some() {
+            let alias = match target.as_str() {
+                "x86_64-unknown-cosmo" => Some("x86_64-unknown-unknown"),
+                "aarch64-unknown-cosmo" => Some("aarch64-unknown-unknown"),
+                _ => None,
+            };
+            if let Some(alias) = alias {
+                return alias.parse().expect("valid PyO3 target alias");
+            }
         }
     }
 """
@@ -69,13 +78,13 @@ source.write_text(text.replace(anchor, anchor + shim, 1))
 PY
 export PYO3_CONFIG_FILE="$output/pyo3-cosmo.cfg"
 export PYO3_CROSS=1
-export CC_x86_64_unknown_cosmo="$cc"
-export CARGO_TARGET_X86_64_UNKNOWN_COSMO_LINKER="$cc"
+export "CC_${arch}_unknown_cosmo=$cc"
+export "CARGO_TARGET_${arch^^}_UNKNOWN_COSMO_LINKER=$cc"
 export RUSTFLAGS="--cfg cosmo"
 cargo "+$nightly" build -Zjson-target-spec -Z build-std=std,panic_abort,panic_unwind \
     --config "patch.crates-io.pyo3-build-config.path='$output/pyo3/pyo3-build-config'" \
     --release --target "$spec" --target-dir "$output/target"
-archive="$output/target/x86_64-unknown-cosmo/release/libsafetensors_rust.a"
+archive="$output/target/$arch-unknown-cosmo/release/libsafetensors_rust.a"
 test -s "$archive"
 cp "$archive" "$output/"
 nm -g --defined-only "$archive" > "$output/defined-symbols.txt"
@@ -84,3 +93,4 @@ grep -E '[[:space:]]T[[:space:]]+PyInit__safetensors_rust$' "$output/defined-sym
 cp py_src/safetensors/__init__.py "$output/site/safetensors/"
 if [ -f Cargo.lock ]; then cp Cargo.lock "$output/Cargo.lock"; fi
 if [ ! -f "$output/Cargo.lock" ] && [ -f ../../Cargo.lock ]; then cp ../../Cargo.lock "$output/Cargo.lock"; fi
+(cd "$output" && sha256sum libsafetensors_rust.a site/safetensors/__init__.py > archive-SHA256SUMS)

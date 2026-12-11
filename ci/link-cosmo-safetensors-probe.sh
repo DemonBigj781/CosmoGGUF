@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Run inside the existing x86-64 Cosmopolitan CPython runtime image.
+# Run inside the existing Cosmopolitan CPython image for the target architecture.
 set -euo pipefail
-test "$(uname -m)" = x86_64
+arch=${1:-x86_64}
+case "$arch" in x86_64|aarch64) ;; *) exit 2;; esac
+test "$(uname -m)" = "$arch"
+(cd /probe && sha256sum -c archive-SHA256SUMS)
 cd /opt/runtime
 runtime=$PWD
-dir="$runtime/o/lang/python/build/x86_64"
-prefix="$runtime/cosmos/x86_64"
-cc="$runtime/cosmopolitan/cosmocc/bin/x86_64-unknown-cosmo-cc"
+dir="$runtime/o/lang/python/build/$arch"
+prefix="$runtime/cosmos/$arch"
+cc="$runtime/cosmopolitan/cosmocc/bin/$arch-unknown-cosmo-cc"
 archive=$(find "$dir" -name libpython3.12.a -print -quit)
 header=$(find "$runtime/o/lang/python" -name Python.h -print -quit)
 test -r "$archive" && test -r "$header" && test -x "$cc"

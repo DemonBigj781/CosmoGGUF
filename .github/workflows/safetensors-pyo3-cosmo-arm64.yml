@@ -1,0 +1,71 @@
+name: Safetensors PyO3 Cosmopolitan ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths:
+      - .github/workflows/safetensors-pyo3-cosmo-arm64.yml
+      - ci/build-cosmo-safetensors-archive.sh
+      - ci/link-cosmo-safetensors-probe.sh
+      - ci/safetensors-embed.c
+      - ci/safetensors-embed-smoke.py
+permissions:
+  contents: read
+  packages: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Cross-build the original PyO3 binding for ARM64
+        run: |
+          mkdir -p probe
+          set -o pipefail
+          bash ci/build-cosmo-safetensors-archive.sh probe aarch64 2>&1 | tee probe/archive.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pyo3-cosmopolitan-arm64-archive
+          path: |
+            probe/archive.log
+            probe/*.txt
+            probe/Cargo.lock
+            probe/pyo3-cosmo.cfg
+            probe/archive-SHA256SUMS
+            probe/libsafetensors_rust.a
+            probe/site/
+  built-in:
+    needs: cross-build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pyo3-cosmopolitan-arm64-archive
+          path: probe
+      - name: Link against ARM64 Cosmopolitan CPython and run both import tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/demonbigj781/cosmogguf-runtime:aarch64
+          docker pull "$image"
+          docker inspect --format='{{index .RepoDigests 0}}' "$image" | tee probe/runtime-image.txt
+          docker run --rm --network none -v "$PWD/ci:/ci:ro" -v "$PWD/probe:/probe" "$image" \
+            bash /ci/link-cosmo-safetensors-probe.sh aarch64 2>&1 | tee probe/embedded.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pyo3-cosmopolitan-arm64-probe
+          path: |
+            probe/embedded.log
+            probe/runtime-image.txt
+            probe/safetensors-embed.com
+            probe/SHA256SUMS
