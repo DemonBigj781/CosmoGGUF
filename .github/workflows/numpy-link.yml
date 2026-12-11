@@ -20,6 +20,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: numpy-probe-${{ matrix.arch }}
@@ -37,7 +38,7 @@ jobs:
         run: |
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
             cd /probe
             tar -xzf numpy-archives.tar.gz
             find build -name "*.a" | sort
@@ -54,7 +55,7 @@ jobs:
             test -n "$core"
             nm -g --defined-only "$core" > /probe/core-symbols.txt
             grep PyInit_ /probe/core-symbols.txt
-            printf "#include <Python.h>\nextern PyObject *PyInit__multiarray_umath(void);\nint main(void){if(PyImport_AppendInittab(\"numpy._core._multiarray_umath\",PyInit__multiarray_umath)<0)return 2;Py_Initialize();int rc=PyRun_SimpleString(\"import _imp; assert _imp.is_builtin(\\\"numpy._core._multiarray_umath\\\"); print(\\\"Static NumPy core registered\\\")\");Py_Finalize();return rc!=0;}\n" > /probe/register.c
+            cp /ci/numpy-register.c /probe/register.c
             "$cc" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
             deps=$(find /probe/build -name "lib*.a" -print)
             "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--start-group "$core" $deps "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
