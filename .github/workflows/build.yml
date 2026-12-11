@@ -1,0 +1,34 @@
+name: CosmoGGUF build
+on:
+  push:
+    branches: [Main]
+  pull_request:
+    branches: [Main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+  ape:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Cosmopolitan toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/cosmocc"
+          curl --fail --location --retry 3 https://cosmo.zip/pub/cosmocc/cosmocc.zip -o "$RUNNER_TEMP/cosmocc.zip"
+          unzip -q "$RUNNER_TEMP/cosmocc.zip" -d "$RUNNER_TEMP/cosmocc"
+          echo "$RUNNER_TEMP/cosmocc/bin" >> "$GITHUB_PATH"
+      - name: Build APE
+        run: make
+      - name: Test APE
+        run: make test-ape
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CosmoGGUF-APE
+          path: CosmoGGUF.com
+          if-no-files-found: error
