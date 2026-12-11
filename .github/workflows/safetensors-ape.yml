@@ -36,6 +36,8 @@ jobs:
           name = "safetensors-probe"
           version = "0.1.0"
           edition = "2021"
+          [lib]
+          crate-type = ["rlib", "staticlib"]
           [features]
           ape = ["dep:cosmo-build"]
           [dependencies]
@@ -109,7 +111,7 @@ jobs:
           for arch in x86_64 aarch64; do
             spec=$(find "$HOME/.cache/cargo-cosmo" "$PWD/target" -type f -name "$arch-unknown-cosmo.json" -print -quit)
             test -n "$spec"
-            RUSTFLAGS="--cfg cosmo" cargo "+$nightly" rustc -Zjson-target-spec -Z build-std=std,panic_abort --release --locked --lib --target "$spec" --target-dir "static-build/$arch" -- --crate-type staticlib
+            RUSTFLAGS="--cfg cosmo" cargo "+$nightly" build -Zjson-target-spec -Z build-std=std,panic_abort,panic_unwind --release --locked --lib --target "$spec" --target-dir "static-build/$arch"
             archive=$(find "static-build/$arch" -name "libsafetensors_probe*.a" -print -quit)
             test -n "$archive"
             cp "$archive" "native-rust/libsafetensors-probe-$arch.a"
