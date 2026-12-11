@@ -27,7 +27,8 @@ jobs:
           python -m pip install nuitka==2.7.12
           mkdir -p probe
           printf 'import json\nprint(json.dumps({"result": 42}, sort_keys=True))\n' > probe/probe.py
-          python -m nuitka --generate-c-only --nofollow-imports --output-dir=probe probe/probe.py
+          python -m nuitka --nofollow-imports --show-scons --jobs=2 --output-dir=probe probe/probe.py
+          test "$(probe/probe.bin)" = '{"result": 42}'
           cp -a "$(python -c 'import nuitka, pathlib; print(pathlib.Path(nuitka.__file__).parent / "build")')" probe/nuitka-build
       - name: Compile against saved Cosmopolitan Python headers
         env:
@@ -48,6 +49,20 @@ jobs:
             find "$dir" -name "libpython*.a"
             "$cc" -I"$(dirname "$header")" -I"$dir" -I/probe/nuitka-build/include -I/probe/probe.build -c /probe/probe.build/module.__main__.c -o /probe/module.o
             test -s /probe/module.o
+            cd /probe/probe.build
+            src=/probe/nuitka-build
+            inc=$(dirname "$header")
+            archive=$(find "$dir" -name "libpython3.12.a" -print -quit)
+            test -n "$archive"
+            test -s __constants.bin
+            "$dir/python" -c "from pathlib import Path; b=Path(\"__constants.bin\").read_bytes(); Path(\"cosmo_blob.c\").write_text(\"const unsigned char constant_bin_data[] = {\" + \",\".join(map(str,b)) + \"};\\n\")"
+            for f in ./*.c "$src/static_src/MainProgram.c" "$src/static_src/CompiledFunctionType.c"; do
+              case "$f" in *constant*blob*.c) continue;; esac
+              "$cc" -O1 -D_NUITKA_STATIC_LIBPYTHON -D_NUITKA_FROZEN=0 -D_NUITKA_CONSTANTS_FROM_CODE -I"$inc" -I"$dir" -I"$src/include" -I"$src/static_src" -I. -c "$f" -o "/probe/$(basename "$f").o"
+            done
+            rm /probe/module.o
+            "$cc" /probe/*.c.o "$archive" -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -lz -lssl -lcrypto -lexpat -lsqlite3 -lbz2 -lreadline -lncurses -lgdbm -luuid -lm -o /probe/probe.com
+            test "$(PYTHONHOME="$dir" /probe/probe.com)" = "{\"result\": 42}"
           '
       - uses: actions/upload-artifact@v4
         if: always()
