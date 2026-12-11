@@ -78,6 +78,18 @@ jobs:
           test -s target/cosmo/release/safetensors-probe.com
           cp target/cosmo/release/safetensors-probe.com .
           sha256sum safetensors-probe.com > SHA256SUMS
+          # Preserve the native Rust libraries and target specifications for the static-link probe.
+          mkdir -p native-rust
+          for arch in x86_64 aarch64; do
+            root="target/cosmo-inner/$arch-unknown-cosmo"
+            test -d "$root"
+            find "$root" -type f \\( -name "*.rlib" -o -name "*.a" \\) -print | sort > "native-rust/$arch.files"
+            test -s "native-rust/$arch.files"
+            grep -q libsafetensors "native-rust/$arch.files"
+            tar -czf "native-rust/$arch.tar.gz" -T "native-rust/$arch.files"
+          done
+          find "$HOME/.cache/cargo-cosmo" -type f -name "*unknown-cosmo.json" -print > native-rust/target-specs.txt
+          sha256sum native-rust/*.tar.gz > native-rust/SHA256SUMS
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -98,6 +110,10 @@ jobs:
         with:
           name: rust-ape-cache-statistics
           path: sccache-stats.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safetensors-native-rust-libraries
+          path: probe/native-rust/
       - uses: actions/upload-artifact@v4
         with:
           name: safetensors-rust-ape
