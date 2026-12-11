@@ -1,0 +1,52 @@
+name: Python runtime from prepared images
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Prepare build images"]
+    types: [completed]
+    branches: [Main]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  runtime:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Retrieve prepared image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull ghcr.io/demonbigj781/cosmogguf-build:${{ matrix.arch }}
+          docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/demonbigj781/cosmogguf-build:${{ matrix.arch }}
+      - name: Compile and test native runtime
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$GITHUB_WORKSPACE/output:/output" ghcr.io/demonbigj781/cosmogguf-build:${{ matrix.arch }} bash -ec '
+            test "$(uname -m)" = "$TARGET_ARCH"
+            cd /opt/runtime
+            export MAXPROC=4
+            trap "find o -type f -name config.log -exec cp --parents {} /output/ \\; || true" EXIT
+            make -j4 "o/lang/python/installed.$TARGET_ARCH"
+            dir="o/lang/python/build/$TARGET_ARCH"
+            test -x "$dir/python"
+            "$dir/python" -c "import sys; assert sys.version_info[:2] == (3,12); print(sys.version)"
+            find "$dir" -name "libpython*.a" -print > /output/python-archives.txt
+            test -s /output/python-archives.txt
+            tar -czf "/output/python-$TARGET_ARCH.tar.gz" "$dir"
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-runtime-${{ matrix.arch }}
+          path: output/
