@@ -40,7 +40,8 @@ jobs:
             export CXX="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-c++"
             prefix="/opt/runtime/cosmos/$TARGET_ARCH"
             export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
-            printf "[binaries]\npython = \"%s/bin/python3.12\"\n" "$prefix" > /tmp/native.ini
+            printf "[binaries]\\npython = \\047%s/bin/python3.12\\047\\n" "$prefix" > /tmp/native.ini
+            cat /tmp/native.ini
             trap "cp -a build/meson-logs /output/ 2>/dev/null || true" EXIT
             python vendored-meson/meson/meson.py setup build --native-file=/tmp/native.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
             ninja -C build -j4
