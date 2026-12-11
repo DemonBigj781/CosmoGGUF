@@ -86,3 +86,50 @@ jobs:
         with:
           name: nuitka-probe-${{ matrix.arch }}
           path: probe/
+  assemble:
+    needs: probe
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nuitka-probe-*
+          path: inputs
+      - name: Assemble unified APE
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          mkdir -p output
+          docker run --rm -v "$PWD/inputs:/inputs:ro" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime:x86_64 bash -ec '
+            cd /opt/runtime
+            cosmo="$PWD/cosmopolitan"
+            linker="$cosmo/o/tool/build/apelink"
+            test -x "$linker"
+            "$linker" -l "$cosmo/o/x86_64/ape/ape.elf" -l "$cosmo/o/aarch64/ape/ape.elf" -M "$cosmo/ape/ape-m1.c" -o /output/probe-unified.com /inputs/nuitka-probe-x86_64/probe.com /inputs/nuitka-probe-aarch64/probe.com
+            cd /inputs/nuitka-probe-x86_64/embedded
+            zip -qr /output/probe-unified.com lib
+            chmod +x /output/probe-unified.com
+          '
+          cd output
+          sha256sum probe-unified.com > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unified-ape
+          path: output/
+  verify-unified:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unified-ape
+      - name: Verify identical executable on native host
+        run: |
+          sha256sum -c SHA256SUMS
+          chmod +x probe-unified.com
+          uname -m
+          test "$(env -u PYTHONHOME -u PYTHONPATH bash -c './probe-unified.com')" = '{"result": 42}'
