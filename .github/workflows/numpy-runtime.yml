@@ -8,38 +8,7 @@ permissions:
   contents: read
   packages: read
 jobs:
-  prepare-image:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Reuse or publish NumPy development image
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          image=ghcr.io/demonbigj781/cosmogguf-numpy-dev:2.2.6-v1-${{ matrix.arch }}
-          if docker manifest inspect "$image" >/dev/null 2>&1; then exit 0; fi
-          docker build --build-arg BASE=ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} -t "$image" - <<'DOCKERFILE'
-          ARG BASE
-          FROM ${BASE}
-          RUN apt-get update && apt-get install -y python3-venv ninja-build pkg-config && rm -rf /var/lib/apt/lists/*
-          RUN python3 -m venv /tmp/buildenv && /tmp/buildenv/bin/pip install --no-cache-dir Cython==3.0.12 packaging==24.2
-          RUN git clone --depth 1 --branch v2.2.6 --recurse-submodules --shallow-submodules https://github.com/numpy/numpy.git /tmp/numpy
-          DOCKERFILE
-          docker push "$image"
   numpy:
-    needs: prepare-image
     strategy:
       fail-fast: false
       matrix:
@@ -51,15 +20,35 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: numpy-cache
+          key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
       - name: Configure and compile NumPy with Cosmopolitan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          mkdir -p output
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-numpy-dev:2.2.6-v1-${{ matrix.arch }} bash -ec '
+          mkdir -p output numpy-cache
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/output:/output" -v "$PWD/numpy-cache:/cache" -v "$PWD/ci:/ci:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
             test "$(uname -m)" = "$TARGET_ARCH"
+            mkdir -p /cache/debs /cache/wheels
+            apt-get update
+            apt-get -o Dir::Cache::archives=/cache/debs install -y python3-venv ninja-build pkg-config
+            python3 -m venv /tmp/buildenv
+            if test ! -f /cache/wheels/.ready; then
+              /tmp/buildenv/bin/pip download -d /cache/wheels Cython==3.0.12 packaging==24.2
+              touch /cache/wheels/.ready
+            fi
+            /tmp/buildenv/bin/pip install --no-index --find-links=/cache/wheels Cython==3.0.12 packaging==24.2
+            if test ! -f /cache/numpy/.ready; then
+              rm -rf /cache/numpy
+              git clone --depth 1 --branch v2.2.6 --recurse-submodules --shallow-submodules https://github.com/numpy/numpy.git /cache/numpy
+              touch /cache/numpy/.ready
+            fi
+            cp -a /cache/numpy /tmp/numpy
             cd /tmp/numpy
             export PATH="/tmp/buildenv/bin:$PATH"
             export CC="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
@@ -93,6 +82,11 @@ jobs:
             test -s /output/native-libraries.txt
             tar -czf /output/numpy-archives.tar.gz -T /output/native-libraries.txt
           ' 2>&1 | tee output/build.log
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('numpy-cache/numpy/.ready', 'numpy-cache/wheels/.ready') != ''
+        with:
+          path: numpy-cache
+          key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
