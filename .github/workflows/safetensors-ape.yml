@@ -140,7 +140,7 @@ jobs:
           for arch in x86_64 aarch64; do
             cc="$HOME/.cache/cargo-cosmo/cosmocc/bin/$arch-unknown-cosmo-cc"
             test -x "$cc"
-            "$cc" -O2 native-rust/c-probe.c "native-rust/libsafetensors-probe-$arch.a" -o "native-rust/c-probe-$arch.com"
+            "$cc" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections native-rust/c-probe.c "native-rust/libsafetensors-probe-$arch.a" -o "native-rust/c-probe-$arch.com"
           done
           sha256sum native-rust/*.tar.gz native-rust/*.a native-rust/*.com > native-rust/SHA256SUMS
       - uses: actions/cache/save@v4
