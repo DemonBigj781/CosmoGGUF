@@ -49,6 +49,9 @@ jobs:
                 if grep -Fxq "$rule" "$file"; then exit 1; fi
               done
             fi
+            wrapper=cosmo-repo/base/build-wrapper
+            grep -Fx "export ARCH=\"\"" "$wrapper"
+            sed -i "s/^export ARCH=.*/unset ARCH TARGET_ARCH/" "$wrapper"
             make -j4 LOG=stdout "o/lang/python/installed.$TARGET_ARCH"
             dir="o/lang/python/build/$TARGET_ARCH"
             test -x "$dir/python"
