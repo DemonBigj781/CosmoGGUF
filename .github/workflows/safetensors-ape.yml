@@ -83,7 +83,9 @@ jobs:
           for arch in x86_64 aarch64; do
             root="target/cosmo-inner/$arch-unknown-cosmo"
             test -d "$root"
-            find "$root" -type f \\( -name "*.rlib" -o -name "*.a" \\) -print | sort > "native-rust/$arch.files"
+            find "$root" -type f -name "*.rlib" -print > "native-rust/$arch.files"
+            find "$root" -type f -name "*.a" -print >> "native-rust/$arch.files"
+            sort -o "native-rust/$arch.files" "native-rust/$arch.files"
             test -s "native-rust/$arch.files"
             grep -q libsafetensors "native-rust/$arch.files"
             tar -czf "native-rust/$arch.tar.gz" -T "native-rust/$arch.files"
