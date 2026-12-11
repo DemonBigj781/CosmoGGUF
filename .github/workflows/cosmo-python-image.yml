@@ -1,6 +1,9 @@
 name: Python runtime from prepared images
 on:
   workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/cosmo-python-image.yml']
   workflow_run:
     workflows: ["Prepare build images"]
     types: [completed]
@@ -37,7 +40,16 @@ jobs:
             cd /opt/runtime
             export MAXPROC=4
             trap "find o -type f -name config.log -exec cp --parents {} /output/ \\; || true" EXIT
-            make -j4 "o/lang/python/installed.$TARGET_ARCH"
+            if [ "$TARGET_ARCH" = aarch64 ]; then
+              for component in base compress; do
+                rule="o/cosmo-repo/$component/built.aarch64: o/cosmo-repo/$component/installed.x86_64"
+                file="cosmo-repo/$component/BUILD.mk"
+                grep -Fx "$rule" "$file"
+                sed -i "\\|^$rule$|d" "$file"
+                if grep -Fxq "$rule" "$file"; then exit 1; fi
+              done
+            fi
+            make -j4 LOG=stdout "o/lang/python/installed.$TARGET_ARCH"
             dir="o/lang/python/build/$TARGET_ARCH"
             test -x "$dir/python"
             "$dir/python" -c "import sys; assert sys.version_info[:2] == (3,12); print(sys.version)"
