@@ -48,3 +48,21 @@ jobs:
           cosmocc -I"$include" -c probe/python.c -o probe/python.o
       # This is deliberately a header/ABI feasibility probe, not a final link.
       # Host CPython libraries must not be mistaken for Cosmopolitan-built libraries.
+      - name: Compile generated converter translation unit
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -o pipefail
+          include="$(python -c 'import sysconfig; print(sysconfig.get_path("include"))')"
+          nuitka_include="$(python -c 'import pathlib,nuitka; print(pathlib.Path(nuitka.__file__).parent / "build" / "include")')"
+          source="$(find generated -name 'module.__main__.c' -print -quit)"
+          test -n "$source"
+          build_dir="$(dirname "$source")"
+          cosmocc -O0 -I"$include" -I"$nuitka_include" -I"$build_dir" -D_NUITKA_EXE=1 -D_NUITKA_MODULE=0 -c "$source" -o probe/converter.o 2>&1 | tee probe/generated-compile.log
+          test -s probe/converter.o
+      - name: Preserve compilation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmopolitan-compile-probe
+          path: probe/
