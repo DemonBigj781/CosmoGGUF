@@ -1,25 +1,21 @@
-# CosmoGGUF architecture
+# CosmoGGUF
 
-## Mission
-A maintained transitional SafeTensors-to-GGUF command-line converter. Ship a Cosmopolitan Actually Portable Executable (CosmoGGUF.com), invoked by applications rather than linked. Deprecate after native EasyDiffusion-Cpp conversion achieves verified parity. APL is optional research, not a milestone; no custom APG format.
+CosmoGGUF packages existing conversion tools as a Cosmopolitan APE command, not a new conversion engine. Maintain it until native EasyDiffusion-Cpp conversion achieves parity.
 
-## Build feasibility
-Use cosmocc for the portable executable. Investigate Nuitka-generated C and compatible CPython runtime linkage; Nuitka does not remove CPython dependencies. Target self-contained distribution without external Python or PyTorch. Verify host Vulkan loader interoperability separately per OS and architecture. Do not claim portability until tested.
+## Upstream reuse
+Use llama.cpp conversion scripts and gguf-py for supported language models; evaluate stable-diffusion.cpp and its applicable conversion tools for diffusion models. Preserve upstream source and licenses. Pin reviewed revisions before release. Existing experimental reader is not a production dependency.
 
-## Conversion
-Validate input and architecture-specific mapping; prefer Vulkan compute for supported tensor transforms and quantization; recover to CPU on backend failures in auto mode. Forced Vulkan reports failure. Shared GGUF writer validates and atomically publishes output. Unsupported models and malformed input fail explicitly.
+## Build and execution
+First establish upstream native Python conversion baseline. Then test Nuitka-generated C and CPython runtime compatibility with cosmocc. Final target CosmoGGUF.com, invoked via arguments without shell interpolation, with no external Python installation. APL is optional research only.
 
-## Command contract
-Proposed --convert INPUT --output OUTPUT --backend auto|vulkan|cpu; structured progress and errors, nonzero failure exit codes. Keep engine separate from command dispatch. Host invokes without shell interpolation.
+Vulkan-first for operations supported by upstream GGML Vulkan, CPU fallback for recoverable backend failures. Python conversion scripts do not automatically use Vulkan; verify actual offload and report unsupported operations. Never claim GPU acceleration solely because Vulkan is installed. Do not implement duplicate tensor mappings, serialization or quantization algorithms.
 
 ## Milestones
-1. Native and cosmocc command smoke tests.
-2. Nuitka and CPython build/link feasibility.
-3. Vulkan loader and compute feasibility.
-4. Validated SafeTensors reader, GGUF writer and CPU reference.
-5. Vulkan-first routing and parity tests.
-6. Architecture profiles, bounded memory and atomic output.
-7. Integration and cross-platform verification.
+1. Fetch reviewed upstream revisions and establish conversion dependencies.
+2. Native baseline conversion and fixtures.
+3. Nuitka and cosmocc feasibility, including native extension dependencies.
+4. GGML Vulkan and CPU capability tests and adapter integration.
+5. Self-contained APE packaging and cross-platform validation.
 
 ## Status
-Experimental; no working converter or portable runtime has been verified.
+No upstream conversion or portable packaging verified yet.
