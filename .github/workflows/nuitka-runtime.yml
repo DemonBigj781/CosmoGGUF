@@ -1,0 +1,56 @@
+name: Nuitka native runtime probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/nuitka-runtime.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate minimal Nuitka C
+        run: |
+          python -m pip install nuitka==2.7.12
+          mkdir -p probe
+          printf 'import json\nprint(json.dumps({"result": 42}, sort_keys=True))\n' > probe/probe.py
+          python -m nuitka --generate-c-only --nofollow-imports --output-dir=probe probe/probe.py
+          cp -a "$(python -c 'import nuitka, pathlib; print(pathlib.Path(nuitka.__file__).parent / "build")')" probe/nuitka-build
+      - name: Compile against saved Cosmopolitan Python headers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }}
+          docker pull "$image"
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" "$image" bash -ec '
+            cd /opt/runtime
+            test "$(uname -m)" = "$TARGET_ARCH"
+            dir="$PWD/o/lang/python/build/$TARGET_ARCH"
+            header=$(find "$PWD/o/lang/python" -name Python.h -print -quit)
+            test -n "$header"
+            cc="$PWD/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            test -x "$cc"
+            "$dir/python" -c "import json; print(json.dumps(dict(result=42)))"
+            find "$dir" -name "libpython*.a"
+            "$cc" -I"$(dirname "$header")" -I"$dir" -I/probe/nuitka-build/include -I/probe/probe.build -c /probe/probe.build/module.__main__.c -o /probe/module.o
+            test -s /probe/module.o
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nuitka-probe-${{ matrix.arch }}
+          path: probe/
