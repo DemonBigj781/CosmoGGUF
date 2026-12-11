@@ -118,7 +118,31 @@ jobs:
             nm -g --defined-only "$archive" > "native-rust/$arch.symbols"
             grep -q "cosmo_safetensors_count" "native-rust/$arch.symbols"
           done
-          sha256sum native-rust/*.tar.gz native-rust/*.a > native-rust/SHA256SUMS
+          cat > native-rust/c-probe.c <<'EOF'
+          #include <stdint.h>
+          #include <stddef.h>
+          #include <stdio.h>
+          #include <string.h>
+          extern intptr_t cosmo_safetensors_count(const uint8_t *, size_t);
+          int main(void) {
+              const char header[] = "{\"weight\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}";
+              uint8_t data[8 + sizeof(header) - 1 + 4] = {0};
+              size_t n = sizeof(header) - 1;
+              for (unsigned i = 0; i < 8; ++i) data[i] = (uint64_t)n >> (8*i);
+              memcpy(data + 8, header, n);
+              if (cosmo_safetensors_count(data, sizeof(data)) != 1) return 1;
+              if (cosmo_safetensors_count(data, 7) != -1) return 2;
+              if (cosmo_safetensors_count(NULL, 0) != -1) return 3;
+              puts("C Safetensors ABI passed");
+              return 0;
+          }
+          EOF
+          for arch in x86_64 aarch64; do
+            cc="$HOME/.cache/cargo-cosmo/cosmocc/bin/$arch-unknown-cosmo-cc"
+            test -x "$cc"
+            "$cc" -O2 native-rust/c-probe.c "native-rust/libsafetensors-probe-$arch.a" -o "native-rust/c-probe-$arch.com"
+          done
+          sha256sum native-rust/*.tar.gz native-rust/*.a native-rust/*.com > native-rust/SHA256SUMS
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -161,7 +185,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: safetensors-rust-ape
+      - uses: actions/download-artifact@v4
+        with:
+          name: safetensors-native-rust-libraries
+          path: native-rust
       - run: |
+          (cd native-rust && sed "s|native-rust/||g" SHA256SUMS | sha256sum -c -)
+          arch=$(uname -m)
+          chmod +x "native-rust/c-probe-$arch.com"
+          test "$(bash -c "./native-rust/c-probe-$arch.com")" = "C Safetensors ABI passed"
           sha256sum -c SHA256SUMS
           chmod +x safetensors-probe.com
           test "$(bash -c ./safetensors-probe.com)" = "Safetensors Rust APE passed"
