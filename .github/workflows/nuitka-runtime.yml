@@ -57,8 +57,8 @@ jobs:
             test -s __constants.bin
             "$dir/python" -c "from pathlib import Path; b=Path(\"__constants.bin\").read_bytes(); Path(\"cosmo_blob.c\").write_text(\"const unsigned char constant_bin_data[] = {\" + \",\".join(map(str,b)) + \"};\\n\")"
             for f in ./*.c "$src/static_src/MainProgram.c" "$src/static_src/CompiledFunctionType.c"; do
-              case "$f" in *constant*blob*.c) continue;; esac
-              "$cc" -O1 -D_NUITKA_STATIC_LIBPYTHON -D_NUITKA_FROZEN=0 -D_NUITKA_CONSTANTS_FROM_CODE -I"$inc" -I"$dir" -I"$src/include" -I"$src/static_src" -I. -c "$f" -o "/probe/$(basename "$f").o"
+              case "$f" in */__constants_data.c) continue;; esac
+              "$cc" -O1 -std=c11 -fwrapv -D_NUITKA_EXE_MODE -D__NUITKA_NO_ASSERT__ -D_NUITKA_FILE_REFERENCE_ORIGINAL_MODE -D_NUITKA_STATIC_LIBPYTHON -D_NUITKA_FROZEN=0 -D_NUITKA_CONSTANTS_FROM_CODE -I"$inc" -I"$dir" -I"$src/include" -I"$src/static_src" -I"$src/inline_copy/zlib" -I"$src/inline_copy/libbacktrace" -I. -c "$f" -o "/probe/$(basename "$f").o"
             done
             rm /probe/module.o
             "$cc" /probe/*.c.o "$archive" -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -lz -lssl -lcrypto -lexpat -lsqlite3 -lbz2 -lreadline -lncurses -lgdbm -luuid -lm -o /probe/probe.com
