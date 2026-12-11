@@ -8,7 +8,38 @@ permissions:
   contents: read
   packages: read
 jobs:
+  prepare-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Reuse or publish NumPy development image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/demonbigj781/cosmogguf-numpy-dev:2.2.6-v1-${{ matrix.arch }}
+          if docker manifest inspect "$image" >/dev/null 2>&1; then exit 0; fi
+          docker build --build-arg BASE=ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} -t "$image" - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          RUN apt-get update && apt-get install -y python3-venv ninja-build pkg-config && rm -rf /var/lib/apt/lists/*
+          RUN python3 -m venv /tmp/buildenv && /tmp/buildenv/bin/pip install --no-cache-dir Cython==3.0.12 packaging==24.2
+          RUN git clone --depth 1 --branch v2.2.6 --recurse-submodules --shallow-submodules https://github.com/numpy/numpy.git /tmp/numpy
+          DOCKERFILE
+          docker push "$image"
   numpy:
+    needs: prepare-image
     strategy:
       fail-fast: false
       matrix:
@@ -27,13 +58,8 @@ jobs:
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           mkdir -p output
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-numpy-dev:2.2.6-v1-${{ matrix.arch }} bash -ec '
             test "$(uname -m)" = "$TARGET_ARCH"
-            apt-get update
-            apt-get install -y python3-venv ninja-build pkg-config
-            python3 -m venv /tmp/buildenv
-            /tmp/buildenv/bin/pip install "Cython==3.0.12" packaging
-            git clone --depth 1 --branch v2.2.6 --recurse-submodules --shallow-submodules https://github.com/numpy/numpy.git /tmp/numpy
             cd /tmp/numpy
             export PATH="/tmp/buildenv/bin:$PATH"
             export CC="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
