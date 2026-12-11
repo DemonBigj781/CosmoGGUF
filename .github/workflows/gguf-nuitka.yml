@@ -1,0 +1,198 @@
+name: Nuitka GGUF unified APE
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/gguf-nuitka.yml']
+permissions:
+  contents: read
+  actions: read
+  packages: read
+jobs:
+  link:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: numpy-probe-${{ matrix.arch }}
+          run-id: 48867096696
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: probe
+      - uses: actions/cache/restore@v4
+        with:
+          path: numpy-cache
+          key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Stage generated Python package files from matching upstream wheel
+        run: |
+          python -m pip install --no-deps --target probe/wheel numpy==2.2.6
+          test -f probe/wheel/numpy/version.py
+          test -f probe/wheel/numpy/__config__.py
+          git clone --no-checkout https://github.com/ggml-org/llama.cpp.git probe/llama
+          git -C probe/llama checkout c47b51df1921e6ae554492f97b79733f7207250a
+          python -m pip install --target probe/wheel --no-deps ./probe/llama/gguf-py
+          python -m pip install --target probe/wheel --no-deps tqdm==4.67.1 pyyaml==6.0.2
+          find probe/wheel -type f -name "*.so" -delete
+      - name: Generate Nuitka GGUF test C
+        run: |
+          python -m pip install nuitka==2.7.12
+          cat > probe/probe.py <<'PY'
+          import numpy as np
+          from gguf import GGUFWriter, GGUFReader
+          import tempfile, os
+          a = np.arange(32, dtype=np.float32)
+          with tempfile.TemporaryDirectory() as d:
+              p = os.path.join(d, "probe.gguf")
+              w = GGUFWriter(p, "llama")
+              w.add_tensor("probe.weight", a)
+              w.write_header_to_file()
+              w.write_kv_data_to_file()
+              w.write_tensors_to_file()
+              w.close()
+              r = GGUFReader(p)
+              np.testing.assert_array_equal(r.tensors[0].data, a)
+              del r
+          print("Static GGUF round trip passed")
+          PY
+          PYTHONPATH="$PWD/probe/wheel" python -m nuitka --nofollow-imports --jobs=2 --output-dir=probe probe/probe.py
+          PYTHONPATH="$PWD/probe/wheel" probe/probe.bin
+          cp -a "$(python -c 'import nuitka, pathlib; print(pathlib.Path(nuitka.__file__).parent / "build")')" probe/nuitka-build
+      - name: Link and initialize static extension
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+            cd /probe
+            tar -xzf numpy-archives.tar.gz
+            find build -name "*.a" | sort
+            cd /opt/runtime
+            dir="$PWD/o/lang/python/build/$TARGET_ARCH"
+            prefix="$PWD/cosmos/$TARGET_ARCH"
+            cc="$PWD/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            cxx="$PWD/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-c++"
+            archive=$(find "$dir" -name libpython3.12.a -print -quit)
+            header=$(find "$PWD/o/lang/python" -name Python.h -print -quit)
+            cd "$dir"
+            libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
+            core=$(find /probe/build -name "_multiarray_umath*.a" -print -quit)
+            test -n "$core"
+            nm -g --defined-only "$core" > /probe/core-symbols.txt
+            grep PyInit_ /probe/core-symbols.txt
+            cp /ci/numpy-inittab.c /probe/register.c
+            "$cc" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
+            cd /probe/probe.build
+            src=/probe/nuitka-build
+            inc=$(dirname "$header")
+            "$dir/python" -c "from pathlib import Path; b=Path(\"__constants.bin\").read_bytes(); Path(\"cosmo_blob.c\").write_text(\"const unsigned char constant_bin_data[] = {\" + \",\".join(map(str,b)) + \"};\\n\")"
+            for f in ./*.c "$src/static_src/MainProgram.c" "$src/static_src/CompiledFunctionType.c"; do
+              case "$f" in */__constants_data.c) continue;; esac
+              extra=
+              case "$f" in */MainProgram.c) extra=-Dmain=nuitka_main;; esac
+              "$cc" $extra -O1 -std=c11 -fwrapv -D_NUITKA_EXE_MODE -D__NUITKA_NO_ASSERT__ -D_NUITKA_FILE_REFERENCE_ORIGINAL_MODE -D_NUITKA_STATIC_LIBPYTHON -D_NUITKA_FROZEN=0 -D_NUITKA_CONSTANTS_FROM_CODE -I"$inc" -I"$dir" -I"$src/include" -I"$src/static_src" -I"$src/inline_copy/zlib" -I"$src/inline_copy/libbacktrace" -I. -c "$f" -o "/probe/$(basename "$f").o"
+            done
+            printf "extern int register_numpy(void); extern int nuitka_main(int,char **); int main(int argc,char **argv){if(register_numpy())return 2;return nuitka_main(argc,argv);}\n" > /probe/entry.c
+            "$cc" -c /probe/entry.c -o /probe/entry.o
+            cd "$dir"
+            deps=$(find /probe/build -name "lib*.a" -print)
+            extensions=$(find /probe/build/numpy -name "*.cpython-*.a" ! -name "*tests*" -print)
+            "$cxx" /probe/register.o /probe/entry.o /probe/*.c.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
+            mkdir -p /probe/site
+            cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/site/
+            test -f /probe/site/numpy/version.py
+            test -f /probe/site/numpy/__config__.py
+            find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
+            PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com
+            for candidate in /probe/numpy-core.com.dbg /probe/numpy-core.dbg /probe/numpy-core.com.elf /probe/numpy-core.elf; do
+              if [ -f "$candidate" ] && [ "$(od -An -tx1 -N4 "$candidate" | tr -d " \n")" = 7f454c46 ]; then
+                cp "$candidate" /probe/native.elf
+                break
+              fi
+            done
+            if [ ! -s /probe/native.elf ]; then
+              "$cxx" /probe/register.o /probe/entry.o /probe/*.c.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/native.elf
+            fi
+            test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
+            mkdir -p /probe/embedded/lib
+            cp -a "$prefix/lib/python3.12" /probe/embedded/lib/
+            cd /probe/embedded
+            rm -rf lib/python3.12/config-* lib/python3.12/site-packages lib/python3.12/test lib/python3.12/ensurepip lib/python3.12/idlelib lib/python3.12/tkinter
+            find lib -type f \( -name "*.a" -o -name "*.o" -o -name "*.so" -o -name "*.pyc" \) -delete
+            mkdir -p lib/python3.12/site-packages
+            cp -a /probe/site/. lib/python3.12/site-packages/
+          ' 2>&1 | tee probe/link.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gguf-nuitka-native-${{ matrix.arch }}
+          path: |
+            probe/link.log
+            probe/core-symbols.txt
+            probe/native.elf
+            probe/embedded/
+
+  assemble:
+    needs: link
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gguf-nuitka-native-*
+          path: inputs
+      - name: Assemble unified APE
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          mkdir -p output
+          docker run --rm -v "$PWD/inputs:/inputs:ro" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime:x86_64 bash -ec '
+            cd /opt/runtime
+            cosmo="$PWD/cosmopolitan"
+            linker="$cosmo/o/tool/build/apelink"
+            test -x "$linker"
+            "$linker" -l "$cosmo/o/x86_64/ape/ape.elf" -l "$cosmo/o/aarch64/ape/ape.elf" -M "$cosmo/ape/ape-m1.c" -o /output/gguf-nuitka.com /inputs/gguf-nuitka-native-x86_64/native.elf /inputs/gguf-nuitka-native-aarch64/native.elf
+            staging=$(mktemp -d)
+            cp -a /inputs/gguf-nuitka-native-x86_64/embedded/lib/python3.12 "$staging/Lib"
+            cp -a /inputs/gguf-nuitka-native-aarch64/embedded/lib/python3.12/_sysconfigdata* "$staging/Lib/"
+            cd "$staging"
+            test -f Lib/encodings/__init__.py
+            zip -qr /output/gguf-nuitka.com Lib
+            unzip -Z1 /output/gguf-nuitka.com | grep -Fx Lib/encodings/__init__.py
+            chmod +x /output/gguf-nuitka.com
+          '
+          cd output
+          sha256sum gguf-nuitka.com > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gguf-nuitka-ape
+          path: output/
+  verify-unified:
+    needs: assemble
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gguf-nuitka-ape
+      - name: Verify identical executable on native host
+        run: |
+          sha256sum -c SHA256SUMS
+          chmod +x gguf-nuitka.com
+          uname -m
+          test "$(env -u PYTHONHOME -u PYTHONPATH bash -c './gguf-nuitka.com')" = 'Static GGUF round trip passed'
