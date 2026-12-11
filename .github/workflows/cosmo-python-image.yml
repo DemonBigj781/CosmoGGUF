@@ -10,7 +10,7 @@ on:
     branches: [Main]
 permissions:
   contents: read
-  packages: read
+  packages: write
 jobs:
   runtime:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
@@ -35,7 +35,7 @@ jobs:
       - name: Compile and test native runtime
         run: |
           mkdir -p "$GITHUB_WORKSPACE/output"
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$GITHUB_WORKSPACE/output:/output" ghcr.io/demonbigj781/cosmogguf-build:${{ matrix.arch }} bash -ec '
+          docker run --name cosmo-runtime-build -e TARGET_ARCH="${{ matrix.arch }}" -v "$GITHUB_WORKSPACE/output:/output" ghcr.io/demonbigj781/cosmogguf-build:${{ matrix.arch }} bash -ec '
             test "$(uname -m)" = "$TARGET_ARCH"
             cd /opt/runtime
             export MAXPROC=4
@@ -60,6 +60,12 @@ jobs:
             test -s /output/python-archives.txt
             tar -czf "/output/python-$TARGET_ARCH.tar.gz" "$dir"
           '
+      - name: Save verified runtime image
+        run: |
+          image="ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }}"
+          docker commit --change 'WORKDIR /opt/runtime' cosmo-runtime-build "$image"
+          docker push "$image"
+          docker inspect --format='{{index .RepoDigests 0}}' "$image"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
