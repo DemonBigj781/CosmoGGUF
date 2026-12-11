@@ -34,8 +34,14 @@ jobs:
       - name: Install Nuitka build tools
         run: sudo apt-get update && sudo apt-get install -y patchelf
       - name: Compile upstream converter with Nuitka
+        timeout-minutes: 60
+        shell: bash
         run: |
-          python -m nuitka --standalone --assume-yes-for-downloads --output-dir="$GITHUB_WORKSPACE/nuitka-build" --report="$GITHUB_WORKSPACE/nuitka-report.xml" upstream/llama.cpp/convert_hf_to_gguf.py
+          set -o pipefail
+          (while true; do date -u; free -h; ps -eo pid,comm,pcpu,rss --sort=-rss | head -15; sleep 60; done) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          python -m nuitka --standalone --assume-yes-for-downloads --show-progress --show-scons --jobs=2 --module-parameter=torch-disable-jit=yes --output-dir="$GITHUB_WORKSPACE/nuitka-build" --report="$GITHUB_WORKSPACE/nuitka-report.xml" upstream/llama.cpp/convert_hf_to_gguf.py 2>&1 | tee nuitka-build.log
       - name: Smoke test compiled converter
         run: |
           find nuitka-build -maxdepth 2 -type f -name 'convert_hf_to_gguf.bin' -print
@@ -45,7 +51,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nuitka-report
-          path: nuitka-report.xml
+          path: |
+            nuitka-report.xml
+            nuitka-build.log
       - name: Package Linux feasibility build
         run: tar -czf converter-linux.tar.gz -C nuitka-build convert_hf_to_gguf.dist
       - uses: actions/upload-artifact@v4
