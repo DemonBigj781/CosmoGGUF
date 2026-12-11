@@ -15,7 +15,8 @@ config_libs=$("$dir/python" -c 'import sysconfig; print(" ".join(str(sysconfig.g
 read -r -a libs <<< "$config_libs"
 cd "$dir"
 "$cc" -Wall -Wextra -Werror -I"$(dirname "$header")" -I"$dir" -c /ci/safetensors-embed.c -o /probe/register.o
-"$cc" /probe/register.o -L"$prefix/lib" -Wl,--start-group \
+# Match the working C/Rust probe: discard unused Rust std and memmap helpers.
+"$cc" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group \
     /probe/libsafetensors_rust.a "$archive" "${libs[@]}" -Wl,--end-group -o /probe/safetensors-embed.com
 cp /ci/safetensors-embed-smoke.py /probe/safetensors-embed-smoke.py
 cd /probe
