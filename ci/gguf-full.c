@@ -15,6 +15,9 @@ extern PyObject *PyInit__sfc64(void);
 extern PyObject *PyInit_bit_generator(void);
 extern PyObject *PyInit_mtrand(void);
 extern PyObject *PyInit__safetensors_rust(void);
+#ifdef COSMOGGUF_RUST_ARM_STAT
+extern int cosmo_gguf_rust_fstat_used(void);
+#endif
 int main(void) {
     if (PyImport_AppendInittab("safetensors._safetensors_rust", PyInit__safetensors_rust) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._multiarray_umath", PyInit__multiarray_umath) < 0) return 2;
@@ -87,5 +90,12 @@ int main(void) {
         "print('Static Safetensors to GGUF tensor round trip passed')\n");
     fputs("probe: finalizing embedded CPython\n", stderr);
     if (Py_FinalizeEx() < 0) return 3;
+#ifdef COSMOGGUF_RUST_ARM_STAT
+    if (rc == 0 && !cosmo_gguf_rust_fstat_used()) {
+        fputs("ARM64 Rust fstat translation was not exercised\n", stderr);
+        return 4;
+    }
+    if (rc == 0) fputs("ARM64 Rust fstat translation passed\n", stderr);
+#endif
     return rc != 0;
 }

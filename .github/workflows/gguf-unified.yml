@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [Main]
-    paths: ['.github/workflows/gguf-unified.yml', 'ci/gguf-full.c']
+    paths: ['.github/workflows/gguf-unified.yml', 'ci/gguf-full.c', 'ci/arm64-rust-stat.c']
 permissions:
   contents: read
   actions: read
@@ -96,10 +96,33 @@ jobs:
             nm -g --defined-only "$core" > /probe/core-symbols.txt
             grep PyInit_ /probe/core-symbols.txt
             cp /ci/gguf-full.c /probe/register.c
-            "$cc" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
+            st_archive=/probe/safetensors/libsafetensors_rust.a
+            bridge=()
+            register_flags=()
+            if [ "$TARGET_ARCH" = aarch64 ]; then
+              nm -u "$st_archive" > /probe/rust-undefined.txt
+              nm -g --defined-only "$st_archive" > /probe/rust-defined.txt
+              rewrite=()
+              for symbol in fstat fstat64; do
+                if grep -Eq "[[:space:]]U[[:space:]]+$symbol$" /probe/rust-undefined.txt; then
+                  if grep -Eq "[[:space:]]$symbol$" /probe/rust-defined.txt; then
+                    echo "Refusing to rename locally defined $symbol" >&2
+                    exit 1
+                  fi
+                  rewrite+=(--redefine-sym "$symbol=cosmo_gguf_rust_fstat")
+                fi
+              done
+              test "${#rewrite[@]}" -gt 0
+              objcopy "${rewrite[@]}" "$st_archive" /probe/safetensors-rust-arm64.a
+              st_archive=/probe/safetensors-rust-arm64.a
+              "$cc" -O2 -Wall -Wextra -Werror -c /ci/arm64-rust-stat.c -o /probe/arm64-rust-stat.o
+              bridge=(/probe/arm64-rust-stat.o)
+              register_flags=(-DCOSMOGGUF_RUST_ARM_STAT)
+            fi
+            "$cc" "${register_flags[@]}" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
             deps=$(find /probe/build -name "lib*.a" -print)
             extensions=$(find /probe/build/numpy -name "*.cpython-*.a" ! -name "*tests*" -print)
-            "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps /probe/safetensors/libsafetensors_rust.a "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
+            "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
             cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/wheel/safetensors /probe/site/
             test -f /probe/site/numpy/version.py
@@ -112,7 +135,7 @@ jobs:
               fi
             done
             if [ ! -s /probe/native.elf ]; then
-              "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps /probe/safetensors/libsafetensors_rust.a "$archive" $libs -Wl,--end-group -o /probe/native.elf
+              "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/native.elf
             fi
             test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
             ulimit -c 0
@@ -146,6 +169,7 @@ jobs:
           path: |
             probe/link.log
             probe/arm64-backtrace.log
+            probe/rust-undefined.txt
             probe/core-symbols.txt
             probe/native.elf
             probe/embedded/
