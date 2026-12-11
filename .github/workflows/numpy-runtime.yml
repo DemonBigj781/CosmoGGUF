@@ -1,0 +1,54 @@
+name: NumPy Cosmopolitan build probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/numpy-runtime.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  numpy:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Configure and compile NumPy with Cosmopolitan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          mkdir -p output
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+            test "$(uname -m)" = "$TARGET_ARCH"
+            apt-get update
+            apt-get install -y python3-venv ninja-build pkg-config
+            python3 -m venv /tmp/buildenv
+            /tmp/buildenv/bin/pip install "Cython==3.0.12" packaging
+            git clone --depth 1 --branch v2.2.6 --recurse-submodules --shallow-submodules https://github.com/numpy/numpy.git /tmp/numpy
+            cd /tmp/numpy
+            export PATH="/tmp/buildenv/bin:$PATH"
+            export CC="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            export CXX="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-c++"
+            prefix="/opt/runtime/cosmos/$TARGET_ARCH"
+            export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
+            printf "[binaries]\npython = \"%s/bin/python3.12\"\n" "$prefix" > /tmp/native.ini
+            trap "cp -a build/meson-logs /output/ 2>/dev/null || true" EXIT
+            python vendored-meson/meson/meson.py setup build --native-file=/tmp/native.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
+            ninja -C build -j4
+            python vendored-meson/meson/meson.py introspect build --targets > /output/targets.json
+            find build -name "*.a" -o -name "*.so" > /output/native-libraries.txt
+          ' 2>&1 | tee output/build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numpy-probe-${{ matrix.arch }}
+          path: output/
