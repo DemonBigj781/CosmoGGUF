@@ -76,7 +76,9 @@ jobs:
         run: |
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime@sha256:${{ matrix.digest }} bash -ec '
+          debug_args=()
+          if [ "${{ matrix.arch }}" = aarch64 ]; then debug_args+=(--cap-add=SYS_PTRACE); fi
+          docker run --rm "${debug_args[@]}" -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime@sha256:${{ matrix.digest }} bash -ec '
             cd /probe
             tar -xzf numpy-archives.tar.gz
             find build -name "*.a" | sort
@@ -103,7 +105,6 @@ jobs:
             test -f /probe/site/numpy/version.py
             test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
-            PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com
             for candidate in /probe/numpy-core.com.dbg /probe/numpy-core.dbg /probe/numpy-core.com.elf /probe/numpy-core.elf; do
               if [ -f "$candidate" ] && [ "$(od -An -tx1 -N4 "$candidate" | tr -d " \n")" = 7f454c46 ]; then
                 cp "$candidate" /probe/native.elf
@@ -114,6 +115,22 @@ jobs:
               "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps /probe/safetensors/libsafetensors_rust.a "$archive" $libs -Wl,--end-group -o /probe/native.elf
             fi
             test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
+            ulimit -c 0
+            if PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com; then
+              :
+            else
+              rc=$?
+              if [ "$TARGET_ARCH" = aarch64 ] && [ "$rc" = 139 ]; then
+                # Use the matching native ELF for symbols; do not replace the APE verdict.
+                if timeout 75 apt-get update -qq && timeout 100 apt-get install -y -qq --no-install-recommends gdb; then
+                  chmod +x /probe/native.elf
+                  timeout 45 env PYTHONHOME="$prefix" PYTHONPATH=/probe/site gdb -nx -batch \
+                    -ex "set disable-randomization off" -ex "set debuginfod enabled off" \
+                    -ex run -ex "thread apply all bt" --args /probe/native.elf 2>&1 | tee /probe/arm64-backtrace.log || true
+                fi
+              fi
+              exit "$rc"
+            fi
             mkdir -p /probe/embedded/lib
             cp -a "$prefix/lib/python3.12" /probe/embedded/lib/
             cd /probe/embedded
@@ -128,6 +145,7 @@ jobs:
           name: gguf-native-${{ matrix.arch }}
           path: |
             probe/link.log
+            probe/arm64-backtrace.log
             probe/core-symbols.txt
             probe/native.elf
             probe/embedded/
