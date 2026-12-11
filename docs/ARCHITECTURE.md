@@ -1,35 +1,25 @@
 # CosmoGGUF architecture
 
 ## Mission
-Provide a maintained, transitional SafeTensors-to-GGUF conversion library using Cosmopolitan C, embedded Python and Vulkan compute. Deprecate only after a native C++ replacement demonstrates equivalent supported functionality and reliability.
+A maintained transitional SafeTensors-to-GGUF command-line converter. Ship a Cosmopolitan Actually Portable Executable (CosmoGGUF.com), invoked by applications rather than linked. Deprecate after native EasyDiffusion-Cpp conversion achieves verified parity. APL is optional research, not a milestone; no custom APG format.
 
-## Execution
-1. Validate input and identify model architecture using embedded Python conversion rules.
-2. In automatic mode, probe host Vulkan loader, devices and required compute capabilities. Prefer Vulkan for supported tensor transforms and quantization.
-3. Fall back to CPU when Vulkan is unavailable or recoverably fails. Do not silently ignore malformed inputs or unsupported architectures.
-4. Serialize GGUF through a shared native writer, validate output and atomically publish the completed file. Never publish partial conversion output.
+## Build feasibility
+Use cosmocc for the portable executable. Investigate Nuitka-generated C and compatible CPython runtime linkage; Nuitka does not remove CPython dependencies. Target self-contained distribution without external Python or PyTorch. Verify host Vulkan loader interoperability separately per OS and architecture. Do not claim portability until tested.
 
-## Boundaries
-- Cosmopolitan C: portable runtime and stable C API; static library is the initial target, with optional CLI.
-- Embedded Python: architecture-specific tensor mapping and metadata, avoiding PyTorch and external Python installation where feasible.
-- Vulkan: optional host driver bridge and compute shaders; no bundled proprietary driver.
-- CPU: reference tensor transforms and quantization.
-- SafeTensors reader and GGUF writer: shared validated I/O.
+## Conversion
+Validate input and architecture-specific mapping; prefer Vulkan compute for supported tensor transforms and quantization; recover to CPU on backend failures in auto mode. Forced Vulkan reports failure. Shared GGUF writer validates and atomically publishes output. Unsupported models and malformed input fail explicitly.
 
-## Proposed modes
-Auto (Vulkan first, CPU fallback), forced Vulkan (report failure), forced CPU (reference testing). Report selected backend and fallback reason.
+## Command contract
+Proposed --convert INPUT --output OUTPUT --backend auto|vulkan|cpu; structured progress and errors, nonzero failure exit codes. Keep engine separate from command dispatch. Host invokes without shell interpolation.
 
-## Verification milestones
-- Prove Cosmopolitan and embedded Python build compatibility.
-- Prove native Vulkan loader interoperability on Linux and Windows separately.
-- Implement synthetic SafeTensors fixtures and GGUF validation.
-- Implement CPU reference conversion and Vulkan parity tests with quantization-specific tolerances.
-- Add architecture-specific conversion profiles; do not claim arbitrary model compatibility.
-- Verify failure recovery, bounded memory use and atomic output.
-- Establish stable API and integration tests before EasyDiffusion-Cpp adoption.
+## Milestones
+1. Native and cosmocc command smoke tests.
+2. Nuitka and CPython build/link feasibility.
+3. Vulkan loader and compute feasibility.
+4. Validated SafeTensors reader, GGUF writer and CPU reference.
+5. Vulkan-first routing and parity tests.
+6. Architecture profiles, bounded memory and atomic output.
+7. Integration and cross-platform verification.
 
-## Lifecycle
-Experimental -> operational -> optional integration -> native C++ replacement -> deprecation after verified parity. Keep this repository independent and preserve its API contract where practical.
-
-## Current status
-Design only. No working converter, embedded interpreter, or Vulkan bridge has yet been verified. Cross-platform Vulkan loading and library ABI interoperability are open feasibility questions.
+## Status
+Experimental; no working converter or portable runtime has been verified.
