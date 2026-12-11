@@ -13,7 +13,9 @@ extern PyObject *PyInit__philox(void);
 extern PyObject *PyInit__sfc64(void);
 extern PyObject *PyInit_bit_generator(void);
 extern PyObject *PyInit_mtrand(void);
+extern PyObject *PyInit__safetensors_rust(void);
 int main(void) {
+    if (PyImport_AppendInittab("safetensors._safetensors_rust", PyInit__safetensors_rust) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._multiarray_umath", PyInit__multiarray_umath) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._simd", PyInit__simd) < 0) return 2;
     if (PyImport_AppendInittab("numpy.fft._pocketfft_umath", PyInit__pocketfft_umath) < 0) return 2;
@@ -38,7 +40,23 @@ int main(void) {
         "assert np.random.default_rng(42).integers(0, 10, size=4).shape == (4,)\n"
         "from gguf import GGUFWriter, GGUFReader\n"
         "import tempfile, os\n"
+        "import importlib, sys\n"
+        "from pathlib import Path\n"
+        "from safetensors import safe_open\n"
+        "assert importlib.import_module('numpy._core._multiarray_umath').__spec__.origin == 'built-in'\n"
+        "assert importlib.import_module('safetensors._safetensors_rust').__spec__.origin == 'built-in'\n"
+        "fixture = bytes.fromhex('40000000000000007b2270726f6265223a7b226474797065223a22463332222c227368617065223a5b325d2c22646174615f6f666673657473223a5b302c385d7d7d2020202020200000a03f000020c0')\n"
+        "expected = np.array([1.25, -2.5], dtype=np.float32)\n"
         "with tempfile.TemporaryDirectory() as d:\n"
+        "    source = Path(d) / 'probe.safetensors'\n"
+        "    source.write_bytes(fixture)\n"
+        "    with safe_open(source, framework='np', device='cpu') as opened:\n"
+        "        assert opened.keys() == ['probe']\n"
+        "        a = opened.get_tensor('probe')\n"
+        "        assert isinstance(a, np.ndarray) and a.shape == (2,) and a.dtype == np.float32\n"
+        "        np.testing.assert_array_equal(a, expected)\n"
+        "    assert source.read_bytes() == fixture\n"
+        "    assert not any(k == 'torch' or k.startswith('torch.') for k in sys.modules)\n"
         "    p = os.path.join(d, 'probe.gguf')\n"
         "    w = GGUFWriter(p, 'llama')\n"
         "    w.add_tensor('probe.weight', a)\n"
@@ -48,9 +66,9 @@ int main(void) {
         "    w.close()\n"
         "    r = GGUFReader(p)\n"
         "    assert r.tensors[0].name == 'probe.weight'\n"
-        "    np.testing.assert_array_equal(r.tensors[0].data, a)\n"
+        "    np.testing.assert_array_equal(r.tensors[0].data, expected)\n"
         "    del r\n"
-        "print('Static GGUF round trip passed')\n");
+        "print('Static Safetensors to GGUF tensor round trip passed')\n");
     if (Py_FinalizeEx() < 0) return 3;
     return rc != 0;
 }

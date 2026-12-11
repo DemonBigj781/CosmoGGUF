@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [Main]
-    paths: ['.github/workflows/gguf-unified.yml']
+    paths: ['.github/workflows/gguf-unified.yml', 'ci/gguf-full.c']
 permissions:
   contents: read
   actions: read
@@ -16,8 +16,16 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            digest: e90ff7318b8208afce710e770b9555d825cc86536259ee10f97172d8120a7487
+            st_run: 48887526868
+            st_artifact: pyo3-cosmopolitan-x86-64-probe
+            st_manifest: SHA256SUMS
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            digest: 7a311e1ed04cf15e738d5fbf7bfa7fc87083563a34ad87be68f2c074aaa709db
+            st_run: 48888427996
+            st_artifact: pyo3-cosmopolitan-arm64-archive
+            st_manifest: archive-SHA256SUMS
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +35,23 @@ jobs:
           run-id: 48867096696
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.st_artifact }}
+          run-id: ${{ matrix.st_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: probe/safetensors
+      - name: Verify the Safetensors archive and stage its matching upstream package
+        env:
+          ST_MANIFEST: ${{ matrix.st_manifest }}
+        run: |
+          set -o pipefail
+          cd probe/safetensors
+          grep '  libsafetensors_rust\.a$' "$ST_MANIFEST" | sha256sum -c -
+          git clone --depth 1 --branch v0.5.3 https://github.com/huggingface/safetensors.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = "$(cat upstream-revision.txt)"
+          mkdir -p ../wheel/safetensors
+          cp upstream/bindings/python/py_src/safetensors/__init__.py ../wheel/safetensors/
       - uses: actions/cache/restore@v4
         with:
           path: numpy-cache
@@ -51,7 +76,7 @@ jobs:
         run: |
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime@sha256:${{ matrix.digest }} bash -ec '
             cd /probe
             tar -xzf numpy-archives.tar.gz
             find build -name "*.a" | sort
@@ -72,9 +97,9 @@ jobs:
             "$cc" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
             deps=$(find /probe/build -name "lib*.a" -print)
             extensions=$(find /probe/build/numpy -name "*.cpython-*.a" ! -name "*tests*" -print)
-            "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
+            "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps /probe/safetensors/libsafetensors_rust.a "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
-            cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/site/
+            cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/wheel/safetensors /probe/site/
             test -f /probe/site/numpy/version.py
             test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
@@ -86,7 +111,7 @@ jobs:
               fi
             done
             if [ ! -s /probe/native.elf ]; then
-              "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/native.elf
+              "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps /probe/safetensors/libsafetensors_rust.a "$archive" $libs -Wl,--end-group -o /probe/native.elf
             fi
             test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
             mkdir -p /probe/embedded/lib
@@ -121,7 +146,7 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           mkdir -p output
-          docker run --rm -v "$PWD/inputs:/inputs:ro" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime:x86_64 bash -ec '
+          docker run --rm -v "$PWD/inputs:/inputs:ro" -v "$PWD/output:/output" ghcr.io/demonbigj781/cosmogguf-runtime@sha256:e90ff7318b8208afce710e770b9555d825cc86536259ee10f97172d8120a7487 bash -ec '
             cd /opt/runtime
             cosmo="$PWD/cosmopolitan"
             linker="$cosmo/o/tool/build/apelink"
@@ -158,4 +183,4 @@ jobs:
           sha256sum -c SHA256SUMS
           chmod +x gguf-unified.com
           uname -m
-          test "$(env -u PYTHONHOME -u PYTHONPATH bash -c './gguf-unified.com')" = 'Static GGUF round trip passed'
+          test "$(env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash -c './gguf-unified.com')" = 'Static Safetensors to GGUF tensor round trip passed'
