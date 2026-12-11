@@ -1,0 +1,76 @@
+name: Full static NumPy import probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/numpy-import.yml']
+permissions:
+  contents: read
+  actions: read
+  packages: read
+jobs:
+  link:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: numpy-probe-${{ matrix.arch }}
+          run-id: 48867096696
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: probe
+      - uses: actions/cache/restore@v4
+        with:
+          path: numpy-cache
+          key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
+          fail-on-cache-miss: true
+      - name: Link and initialize static extension
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+            cd /probe
+            tar -xzf numpy-archives.tar.gz
+            find build -name "*.a" | sort
+            cd /opt/runtime
+            dir="$PWD/o/lang/python/build/$TARGET_ARCH"
+            prefix="$PWD/cosmos/$TARGET_ARCH"
+            cc="$PWD/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            cxx="$PWD/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-c++"
+            archive=$(find "$dir" -name libpython3.12.a -print -quit)
+            header=$(find "$PWD/o/lang/python" -name Python.h -print -quit)
+            cd "$dir"
+            libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
+            core=$(find /probe/build -name "_multiarray_umath*.a" -print -quit)
+            test -n "$core"
+            nm -g --defined-only "$core" > /probe/core-symbols.txt
+            grep PyInit_ /probe/core-symbols.txt
+            cp /ci/numpy-full.c /probe/register.c
+            "$cc" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
+            deps=$(find /probe/build -name "lib*.a" -print)
+            extensions=$(find /probe/build/numpy -name "*.cpython-*.a" ! -name "*tests*" -print)
+            "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
+            mkdir -p /probe/site
+            cp -a /cache/numpy/numpy /probe/site/
+            cp -a /probe/build/numpy/. /probe/site/numpy/
+            find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
+            PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com
+          ' 2>&1 | tee probe/link.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: numpy-import-${{ matrix.arch }}
+          path: |
+            probe/link.log
+            probe/core-symbols.txt
+            probe/numpy-core.com
