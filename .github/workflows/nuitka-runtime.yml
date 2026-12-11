@@ -69,6 +69,17 @@ jobs:
             prefix="/opt/runtime/cosmos/$TARGET_ARCH"
             test -f "$prefix/lib/python3.12/encodings/__init__.py"
             test "$(PYTHONHOME="$prefix" /probe/probe.com)" = "{\"result\": 42}"
+            mkdir -p /probe/embedded/lib
+            cp -a "$prefix/lib/python3.12" /probe/embedded/lib/
+            cd /probe/embedded
+            rm -rf lib/python3.12/config-* lib/python3.12/site-packages lib/python3.12/test lib/python3.12/ensurepip lib/python3.12/idlelib lib/python3.12/tkinter
+            find lib -type f \( -name "*.a" -o -name "*.o" -o -name "*.so" -o -name "*.pyc" \) -delete
+            cp /probe/probe.com /probe/probe-embedded.com
+            zip -qr /probe/probe-embedded.com lib
+            cd /tmp
+            test "$(PYTHONHOME=/zip PYTHONPATH= /probe/probe-embedded.com)" = "{\"result\": 42}"
+            echo "Embedded standard library test passed"
+            test "$(env -u PYTHONHOME -u PYTHONPATH /probe/probe-embedded.com)" = "{\"result\": 42}"
           '
       - uses: actions/upload-artifact@v4
         if: always()
