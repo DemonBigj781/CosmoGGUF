@@ -1,0 +1,86 @@
+name: Safetensors Rust APE
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/safetensors-ape.yml']
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.rustup/toolchains
+            ~/.cache/cargo-cosmo
+          key: rust-ape-safetensors-0.5.3-cosmo5-v1
+      - name: Build upstream Safetensors with Rust APE support
+        run: |
+          mkdir -p probe/src
+          cd probe
+          cat > Cargo.toml <<'EOF'
+          [package]
+          name = "safetensors-probe"
+          version = "0.1.0"
+          edition = "2021"
+          [features]
+          ape = ["dep:cosmo-build"]
+          [dependencies]
+          safetensors = "=0.5.3"
+          [build-dependencies]
+          cosmo-build = { version = "=5.0.2", optional = true }
+          [target.'cfg(cosmo)'.dependencies]
+          cosmo-compat = "5"
+          EOF
+          cat > build.rs <<'EOF'
+          fn main() {
+              #[cfg(feature = "ape")]
+              cosmo_build::apeify();
+          }
+          EOF
+          cat > src/main.rs <<'EOF'
+          #[cfg(cosmo)]
+          extern crate cosmo_compat as _;
+          use safetensors::tensor::{serialize, Dtype, TensorView, SafeTensors};
+          fn main() {
+              let bytes: Vec<u8> = (0..32).flat_map(|i| (i as f32).to_le_bytes()).collect();
+              let tensor = TensorView::new(Dtype::F32, vec![32], &bytes).unwrap();
+              let encoded = serialize([("probe.weight", tensor)], &None).unwrap();
+              let path = std::env::temp_dir().join(format!("cosmo-safe-{}.safetensors", std::process::id()));
+              std::fs::write(&path, encoded).unwrap();
+              let data = std::fs::read(&path).unwrap();
+              let parsed = SafeTensors::deserialize(&data).unwrap();
+              assert_eq!(parsed.tensor("probe.weight").unwrap().data(), bytes.as_slice());
+              std::fs::remove_file(path).unwrap();
+              println!("Safetensors Rust APE passed");
+          }
+          EOF
+          cargo run --release
+          cargo build --release -F ape
+          test -s target/cosmo/release/safetensors-probe.com
+          cp target/cosmo/release/safetensors-probe.com .
+          sha256sum safetensors-probe.com > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safetensors-rust-ape
+          path: |
+            probe/safetensors-probe.com
+            probe/SHA256SUMS
+            probe/Cargo.lock
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: safetensors-rust-ape
+      - run: |
+          sha256sum -c SHA256SUMS
+          chmod +x safetensors-probe.com
+          test "$(bash -c ./safetensors-probe.com)" = "Safetensors Rust APE passed"
