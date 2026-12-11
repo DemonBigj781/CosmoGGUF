@@ -143,6 +143,36 @@ jobs:
             "$cc" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections native-rust/c-probe.c "native-rust/libsafetensors-probe-$arch.a" -o "native-rust/c-probe-$arch.com"
           done
           sha256sum native-rust/*.tar.gz native-rust/*.a native-rust/*.com > native-rust/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safetensors-native-rust-libraries
+          path: probe/native-rust/
+      - name: Probe upstream PyO3 static extension
+        run: |
+          git clone --depth 1 --branch v0.5.3 https://github.com/huggingface/safetensors.git upstream-safetensors
+          cd upstream-safetensors/bindings/python
+          cat Cargo.toml
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("Cargo.toml")
+          s = p.read_text()
+          s, n = re.subn(r'crate-type\s*=\s*\[[^\]]*\]', 'crate-type = ["staticlib"]', s)
+          assert n == 1, "Expected upstream crate-type declaration"
+          p.write_text(s)
+          PY
+          export PYO3_PYTHON=python3
+          cargo build --release
+          mkdir -p "$GITHUB_WORKSPACE/pyo3-probe"
+          archive=$(find target ../../target -type f -name '*safetensors*.a' -print 2>/dev/null | head -n 1 || true)
+          test -n "$archive"
+          nm -g --defined-only "$archive" > "$GITHUB_WORKSPACE/pyo3-probe/symbols.txt"
+          grep -E 'PyInit__safetensors_rust' "$GITHUB_WORKSPACE/pyo3-probe/symbols.txt"
+          cp "$archive" "$GITHUB_WORKSPACE/pyo3-probe/"
+          cp Cargo.toml "$GITHUB_WORKSPACE/pyo3-probe/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: safetensors-pyo3-host-static-probe
+          path: pyo3-probe/
       - uses: actions/cache/save@v4
         if: always()
         with:
@@ -163,10 +193,6 @@ jobs:
         with:
           name: rust-ape-cache-statistics
           path: sccache-stats.*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: safetensors-native-rust-libraries
-          path: probe/native-rust/
       - uses: actions/upload-artifact@v4
         with:
           name: safetensors-rust-ape
