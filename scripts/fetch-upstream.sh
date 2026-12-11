@@ -16,7 +16,7 @@ fetch() {
     url="$2"
     rev="$3"
     if [ ! -e "$dir" ]; then
-        git clone --no-checkout "$url" "$dir"
+        git clone "$url" "$dir"
     fi
     [ "$(git -C "$dir" remote get-url origin)" = "$url" ] || { echo "Unexpected origin: $dir" >&2; exit 1; }
     [ -z "$(git -C "$dir" status --porcelain)" ] || { echo "Dirty checkout: $dir" >&2; exit 1; }
