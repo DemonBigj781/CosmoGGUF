@@ -66,7 +66,9 @@ jobs:
             libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
             echo "CPython link dependencies: $libs"
             "$cc" /probe/*.c.o -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -Wl,--start-group "$archive" $libs -Wl,--end-group -o /probe/probe.com
-            test "$(PYTHONHOME="$dir" /probe/probe.com)" = "{\"result\": 42}"
+            prefix="/opt/runtime/cosmos/$TARGET_ARCH"
+            test -f "$prefix/lib/python3.12/encodings/__init__.py"
+            test "$(PYTHONHOME="$prefix" /probe/probe.com)" = "{\"result\": 42}"
           '
       - uses: actions/upload-artifact@v4
         if: always()
