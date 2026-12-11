@@ -68,6 +68,18 @@ jobs:
               println!("Safetensors Rust APE passed");
           }
           EOF
+          cat > src/lib.rs <<'EOF'
+          use safetensors::tensor::SafeTensors;
+          #[no_mangle]
+          pub unsafe extern "C" fn cosmo_safetensors_count(data: *const u8, len: usize) -> isize {
+              if data.is_null() || len > isize::MAX as usize { return -1; }
+              let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+              match SafeTensors::deserialize(bytes) {
+                  Ok(tensors) => tensors.names().len() as isize,
+                  Err(_) => -1,
+              }
+          }
+          EOF
           cargo generate-lockfile
           cargo tree --target all | grep -E "cosmo-(build|compat) v"
           cargo run --release --locked -v
@@ -91,7 +103,20 @@ jobs:
             tar -czf "native-rust/$arch.tar.gz" -T "native-rust/$arch.files"
           done
           find "$HOME/.cache/cargo-cosmo" -type f -name "*unknown-cosmo.json" -print > native-rust/target-specs.txt
-          sha256sum native-rust/*.tar.gz > native-rust/SHA256SUMS
+          # Build a real staticlib with the same generated target and nightly.
+          nightly=$(rustup toolchain list | awk '/^nightly-/{print $1; exit}')
+          test -n "$nightly"
+          for arch in x86_64 aarch64; do
+            spec=$(find "$HOME/.cache/cargo-cosmo" "$PWD/target" -type f -name "$arch-unknown-cosmo.json" -print -quit)
+            test -n "$spec"
+            RUSTFLAGS="--cfg cosmo" cargo "+$nightly" rustc -Z build-std=std,panic_abort --release --locked --lib --target "$spec" --target-dir "static-build/$arch" -- --crate-type staticlib
+            archive=$(find "static-build/$arch" -name "libsafetensors_probe*.a" -print -quit)
+            test -n "$archive"
+            cp "$archive" "native-rust/libsafetensors-probe-$arch.a"
+            nm -g --defined-only "$archive" > "native-rust/$arch.symbols"
+            grep -q "cosmo_safetensors_count" "native-rust/$arch.symbols"
+          done
+          sha256sum native-rust/*.tar.gz native-rust/*.a > native-rust/SHA256SUMS
       - uses: actions/cache/save@v4
         if: always()
         with:
