@@ -55,6 +55,10 @@ jobs:
             /usr/bin/ar --version
             cat /tmp/cross.ini
             unset CC CXX
+            mesonbuild=vendored-meson/meson/mesonbuild/build.py
+            grep -F "self.get_internal_static_libraries_recurse(result)" "$mesonbuild"
+            sed -i "s/self.get_internal_static_libraries_recurse(result)$/self.get_internal_static_libraries_recurse(result, self)/; s/def get_internal_static_libraries_recurse(self, result: OrderedSet\[BuildTargetTypes\])/def get_internal_static_libraries_recurse(self, result: OrderedSet[BuildTargetTypes], origin: StaticLibrary)/" "$mesonbuild"
+            grep -F "origin: StaticLibrary) -> None:" "$mesonbuild"
             trap "cp -a build/meson-logs /output/ 2>/dev/null || true" EXIT
             python vendored-meson/meson/meson.py setup build --cross-file=/tmp/cross.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
             ninja -C build -j4
