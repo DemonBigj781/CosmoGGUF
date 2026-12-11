@@ -42,11 +42,21 @@ jobs:
             export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
             printf "[binaries]\\npython = \\047%s/bin/python3.12\\047\\n" "$prefix" > /tmp/native.ini
             cat /tmp/native.ini
+            mesonpy=vendored-meson/meson/mesonbuild/modules/python.py
+            grep -F "return self.interpreter.build_target(self.current_node, args, kwargs, SharedModule)" "$mesonpy"
+            sed -i "s/args, kwargs, SharedModule)/args, kwargs, __import__(\"mesonbuild.build\", fromlist=[\"StaticLibrary\"]).StaticLibrary)/" "$mesonpy"
+            sed -i "s/kwargs\[\x27name_suffix\x27\] = target_suffix/kwargs[\x27name_suffix\x27] = \"a\"/" "$mesonpy"
+            printf "#!/bin/bash\nexec bash \"\$@\"\n" > /tmp/ape-run
+            chmod +x /tmp/ape-run
+            printf "[binaries]\nc = \047%s\047\ncpp = \047%s\047\nar = \047%s\047\npython = \047%s/bin/python3.12\047\nexe_wrapper = \047/tmp/ape-run\047\n[host_machine]\nsystem = \047linux\047\ncpu_family = \047%s\047\ncpu = \047%s\047\nendian = \047little\047\n[properties]\nneeds_exe_wrapper = true\n" "$CC" "$CXX" "/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-linux-cosmo-ar" "$prefix" "$TARGET_ARCH" "$TARGET_ARCH" > /tmp/cross.ini
+            unset CC CXX
             trap "cp -a build/meson-logs /output/ 2>/dev/null || true" EXIT
-            python vendored-meson/meson/meson.py setup build --native-file=/tmp/native.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
+            python vendored-meson/meson/meson.py setup build --cross-file=/tmp/cross.ini -Dblas=none -Dlapack=none -Dallow-noblas=true -Dcpu-baseline=none -Dcpu-dispatch=none
             ninja -C build -j4
             python vendored-meson/meson/meson.py introspect build --targets > /output/targets.json
-            find build -name "*.a" -o -name "*.so" > /output/native-libraries.txt
+            find build -name "*.a" > /output/native-libraries.txt
+            test -s /output/native-libraries.txt
+            tar -czf /output/numpy-archives.tar.gz -T /output/native-libraries.txt
           ' 2>&1 | tee output/build.log
       - uses: actions/upload-artifact@v4
         if: always()
