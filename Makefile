@@ -14,3 +14,9 @@ test-ape: all
 	$(PYTHON) tests/smoke.py ./CosmoGGUF.com
 clean:
 	rm -f CosmoGGUF.com CosmoGGUF-native
+
+# Host-Python reference only. This does not run or build a Cosmopolitan binary.
+LLAMA_DIR ?= upstream/llama.cpp
+.PHONY: test-upstream
+test-upstream:
+	$(PYTHON) tests/test_upstream_conversion.py "$(LLAMA_DIR)"

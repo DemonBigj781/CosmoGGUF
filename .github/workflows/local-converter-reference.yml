@@ -1,0 +1,39 @@
+name: Local llama.cpp converter reference
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main, cosmo/local-converter-baseline]
+    paths:
+      - .github/workflows/local-converter-reference.yml
+      - tests/test_upstream_conversion.py
+      - upstream.lock
+      - Makefile
+permissions:
+  contents: read
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch pinned llama.cpp source only
+        run: |
+          revision=$(sed -n 's/^LLAMA_COMMIT=//p' upstream.lock)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git init -q upstream/llama.cpp
+          git -C upstream/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git "$revision"
+          git -C upstream/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C upstream/llama.cpp rev-parse HEAD)" = "$revision"
+      - name: Install host-only dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
+          python -m pip install 'numpy==2.2.6' 'transformers==4.57.6' 'sentencepiece==0.2.3' \
+            'protobuf==4.25.9' 'safetensors==0.8.0' 'tqdm==4.70.1' 'PyYAML==6.0.3' 'requests==2.34.2'
+      - name: Verify real local conversion without downloading a model
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: make test-upstream
