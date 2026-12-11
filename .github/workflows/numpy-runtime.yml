@@ -53,6 +53,12 @@ jobs:
             export PATH="/tmp/buildenv/bin:$PATH"
             export CC="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
             export CXX="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-c++"
+            if test "$TARGET_ARCH" = x86_64; then
+              printf "#!/bin/bash\nexec bash /ci/tlscc-dep-wrapper.sh %s \"\$@\"\n" "$CC" > /tmp/cosmo-cc
+              printf "#!/bin/bash\nexec bash /ci/tlscc-dep-wrapper.sh %s \"\$@\"\n" "$CXX" > /tmp/cosmo-cxx
+              chmod +x /tmp/cosmo-cc /tmp/cosmo-cxx
+              export CC=/tmp/cosmo-cc CXX=/tmp/cosmo-cxx
+            fi
             prefix="/opt/runtime/cosmos/$TARGET_ARCH"
             export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
             printf "[binaries]\\npython = \\047%s/bin/python3.12\\047\\n" "$prefix" > /tmp/native.ini
@@ -82,8 +88,13 @@ jobs:
             test -s /output/native-libraries.txt
             tar -czf /output/numpy-archives.tar.gz -T /output/native-libraries.txt
           ' 2>&1 | tee output/build.log
+      - name: Normalize cache ownership and remove transient APT files
+        if: always()
+        run: |
+          sudo rm -rf numpy-cache/debs/lock numpy-cache/debs/partial
+          sudo chown -R "$(id -u):$(id -g)" numpy-cache output
       - uses: actions/cache/save@v4
-        if: always() && hashFiles('numpy-cache/numpy/.ready', 'numpy-cache/wheels/.ready') != ''
+        if: always() && hashFiles('numpy-cache/numpy/.ready') != '' && hashFiles('numpy-cache/wheels/.ready') != ''
         with:
           path: numpy-cache
           key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
