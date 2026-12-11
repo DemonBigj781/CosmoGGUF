@@ -32,6 +32,15 @@ jobs:
           path: numpy-cache
           key: numpy-sources-2.2.6-v1-${{ matrix.arch }}
           fail-on-cache-miss: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Stage generated Python package files from matching upstream wheel
+        run: |
+          python -m pip install --no-deps --target probe/wheel numpy==2.2.6
+          test -f probe/wheel/numpy/version.py
+          test -f probe/wheel/numpy/__config__.py
+          find probe/wheel -type f -name "*.so" -delete
       - name: Link and initialize static extension
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,8 +70,9 @@ jobs:
             extensions=$(find /probe/build/numpy -name "*.cpython-*.a" ! -name "*tests*" -print)
             "$cxx" /probe/register.o -L"$prefix/lib" -Wl,--start-group $extensions $deps "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
-            cp -a /cache/numpy/numpy /probe/site/
-            cp -a /probe/build/numpy/. /probe/site/numpy/
+            cp -a /probe/wheel/numpy /probe/site/
+            test -f /probe/site/numpy/version.py
+            test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
             PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com
           ' 2>&1 | tee probe/link.log
