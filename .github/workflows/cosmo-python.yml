@@ -1,0 +1,44 @@
+name: Cosmopolitan Python runtime feasibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/cosmo-python.yml']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch upstream Python port
+        run: |
+          git clone https://github.com/ahgamut/superconfigure.git runtime
+          git -C runtime checkout --detach 57119ae6471af9cd9e6141da41bd5be89788a606
+          git clone --depth=1 https://github.com/jart/cosmopolitan.git runtime/cosmopolitan
+          git -C runtime/cosmopolitan rev-parse HEAD
+      - name: Set up upstream build tools
+        working-directory: runtime
+        run: |
+          bash .github/scripts/setup
+          bash .github/scripts/cosmo
+      - name: Build upstream portable Python
+        working-directory: runtime
+        run: |
+          export MAXPROC=4
+          make -j4 o/lang/python/built.fat
+      - name: Verify runtime and inventory static archives
+        working-directory: runtime
+        run: |
+          find results/bin -iname '*python*' -print
+          find o -name 'libpython*.a' -print | tee "$GITHUB_WORKSPACE/python-archives.txt"
+          p="$(find results/bin -maxdepth 1 -name 'python3.12*' -type f | head -1)"
+          test -n "$p"
+          sh "$p" -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.version); print(sum(range(10)))'
+          test -s "$GITHUB_WORKSPACE/python-archives.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cosmo-python-runtime-inventory
+          path: python-archives.txt
