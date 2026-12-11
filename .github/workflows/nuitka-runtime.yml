@@ -61,7 +61,11 @@ jobs:
               "$cc" -O1 -std=c11 -fwrapv -D_NUITKA_EXE_MODE -D__NUITKA_NO_ASSERT__ -D_NUITKA_FILE_REFERENCE_ORIGINAL_MODE -D_NUITKA_STATIC_LIBPYTHON -D_NUITKA_FROZEN=0 -D_NUITKA_CONSTANTS_FROM_CODE -I"$inc" -I"$dir" -I"$src/include" -I"$src/static_src" -I"$src/inline_copy/zlib" -I"$src/inline_copy/libbacktrace" -I. -c "$f" -o "/probe/$(basename "$f").o"
             done
             rm /probe/module.o
-            "$cc" /probe/*.c.o "$archive" -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -lz -lssl -lcrypto -lexpat -lsqlite3 -lbz2 -lreadline -lncurses -lgdbm -luuid -lm -o /probe/probe.com
+            cd "$dir"
+            "$dir/python" -c "import sysconfig; print({k:sysconfig.get_config_var(k) for k in (\"LIBS\",\"SYSLIBS\",\"MODLIBS\",\"LOCALMODLIBS\",\"LIBRARY\")})"
+            libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
+            echo "CPython link dependencies: $libs"
+            "$cc" /probe/*.c.o -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -Wl,--start-group "$archive" $libs -Wl,--end-group -o /probe/probe.com
             test "$(PYTHONHOME="$dir" /probe/probe.com)" = "{\"result\": 42}"
           '
       - uses: actions/upload-artifact@v4
