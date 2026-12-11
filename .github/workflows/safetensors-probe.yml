@@ -1,0 +1,83 @@
+name: Safetensors native compatibility probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/safetensors-probe.yml']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify upstream Safetensors reference
+        run: |
+          python -m pip install numpy==2.2.6 safetensors==0.5.3
+          mkdir -p probe
+          python - <<'PY'
+          import numpy as np
+          from safetensors.numpy import save_file, load_file
+          a = np.arange(32, dtype=np.float32)
+          save_file({"probe.weight": a}, "probe/reference.safetensors")
+          np.testing.assert_array_equal(load_file("probe/reference.safetensors")["probe.weight"], a)
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            safetensors-src
+          key: safetensors-source-0.5.3-${{ matrix.arch }}
+      - name: Inspect Rust target and upstream binding configuration
+        run: |
+          set -euo pipefail
+          if [ ! -d safetensors-src/.git ]; then
+            git clone --depth 1 --branch v0.5.3 https://github.com/huggingface/safetensors.git safetensors-src
+          fi
+          rustc -vV | tee probe/rust-version.txt
+          rustc --print target-list > probe/rust-targets.txt
+          git -C safetensors-src rev-parse HEAD > probe/upstream-sha.txt
+          cp safetensors-src/bindings/python/Cargo.toml probe/bindings-Cargo.toml
+          cat probe/bindings-Cargo.toml
+          grep -i cosmo probe/rust-targets.txt || true
+      - name: Probe no-std Rust static archive with Cosmopolitan linker
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          cat > probe/rust_probe.rs <<'RS'
+          #![no_std]
+          #[panic_handler]
+          fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }
+          #[no_mangle]
+          pub extern "C" fn rust_probe(x: i32) -> i32 { x + 1 }
+          RS
+          rustc --edition 2021 --crate-type staticlib -C panic=abort -O probe/rust_probe.rs -o probe/librust_probe.a
+          cat > probe/main.c <<'C'
+          extern int rust_probe(int);
+          int main(void) { return rust_probe(41) != 42; }
+          C
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker run --rm -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" ghcr.io/demonbigj781/cosmogguf-runtime:${{ matrix.arch }} bash -ec '
+            cc="/opt/runtime/cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            "$cc" /probe/main.c /probe/librust_probe.a -o /probe/rust-probe.com
+            /probe/rust-probe.com
+            echo "Rust static ABI probe passed"
+          ' 2>&1 | tee probe/link.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safetensors-probe-${{ matrix.arch }}
+          path: probe/
