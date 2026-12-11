@@ -9,7 +9,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_ENABLED: "false"
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 1G
     steps:
       - uses: actions/cache/restore@v4
         with:
@@ -18,12 +20,18 @@ jobs:
             ~/.cargo/git
             ~/.rustup/toolchains
             ~/.cache/cargo-cosmo
-          key: rust-ape-safetensors-0.5.3-cosmo5-v1
+          key: rust-ape-safetensors-0.5.3-cosmo10-v1
+      - uses: actions/cache/restore@v4
+        with:
+          path: .sccache
+          key: rust-ape-sccache-v10-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: rust-ape-sccache-v10-
       - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Initialize and verify compiler cache
         run: |
           command -v sccache
           sccache --version
+          sccache --stop-server || true
           sccache --start-server
           sccache --zero-stats
           sccache --show-stats
@@ -41,7 +49,7 @@ jobs:
           [dependencies]
           safetensors = "=0.5.3"
           [build-dependencies]
-          cosmo-build = { version = "=5.0.2", optional = true }
+          cosmo-build = { version = "=10.0.0", optional = true }
           [target.'cfg(cosmo)'.dependencies]
           cosmo-compat = "=5.0.2"
           EOF
@@ -52,8 +60,6 @@ jobs:
           }
           EOF
           cat > src/main.rs <<'EOF'
-          #[cfg(cosmo)]
-          extern crate cosmo_compat as _;
           use safetensors::tensor::{serialize, Dtype, TensorView, SafeTensors};
           fn main() {
               let bytes: Vec<u8> = (0..32).flat_map(|i| (i as f32).to_le_bytes()).collect();
@@ -86,13 +92,21 @@ jobs:
             ~/.cargo/git
             ~/.rustup/toolchains
             ~/.cache/cargo-cosmo
-          key: rust-ape-safetensors-0.5.3-cosmo5-v1
+          key: rust-ape-safetensors-0.5.3-cosmo10-v1
       - name: Report compiler cache statistics
         if: always()
         run: |
           sccache --show-stats | tee sccache-stats.txt
           sccache --show-stats --stats-format json > sccache-stats.json
           python3 -c 'import json; s=json.load(open("sccache-stats.json")); assert s["stats"]["compile_requests"] > 0, "No compiler requests reached sccache during APE build"'
+      - name: Stop compiler cache before saving
+        if: always()
+        run: sccache --stop-server || true
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .sccache
+          key: rust-ape-sccache-v10-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
