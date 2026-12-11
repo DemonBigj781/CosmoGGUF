@@ -1,4 +1,5 @@
 #include <Python.h>
+#include <stdio.h>
 extern PyObject *PyInit__multiarray_umath(void);
 extern PyObject *PyInit__simd(void);
 extern PyObject *PyInit__pocketfft_umath(void);
@@ -30,18 +31,28 @@ int main(void) {
     if (PyImport_AppendInittab("numpy.random._sfc64", PyInit__sfc64) < 0) return 2;
     if (PyImport_AppendInittab("numpy.random.bit_generator", PyInit_bit_generator) < 0) return 2;
     if (PyImport_AppendInittab("numpy.random.mtrand", PyInit_mtrand) < 0) return 2;
+    fputs("probe: initializing embedded CPython\n", stderr);
     Py_Initialize();
+    fputs("probe: CPython initialized\n", stderr);
     int rc = PyRun_SimpleString(
+        "import sys\n"
+        "import faulthandler\n"
+        "faulthandler.enable()\n"
+        "def stage(name): print('probe: ' + name, file=sys.stderr, flush=True)\n"
+        "stage('importing NumPy')\n"
         "import numpy as np\n"
+        "stage('exercising NumPy')\n"
         "a = np.arange(32, dtype=np.float32)\n"
         "assert a.sum() == 496\n"
         "assert np.allclose(np.fft.ifft(np.fft.fft(a)), a)\n"
         "assert np.allclose(np.linalg.solve(np.eye(2), [1, 2]), [1, 2])\n"
         "assert np.random.default_rng(42).integers(0, 10, size=4).shape == (4,)\n"
+        "stage('importing gguf-py')\n"
         "from gguf import GGUFWriter, GGUFReader\n"
         "import tempfile, os\n"
         "import importlib, sys\n"
         "from pathlib import Path\n"
+        "stage('importing Safetensors')\n"
         "from safetensors import safe_open\n"
         "assert importlib.import_module('numpy._core._multiarray_umath').__spec__.origin == 'built-in'\n"
         "assert importlib.import_module('safetensors._safetensors_rust').__spec__.origin == 'built-in'\n"
@@ -50,25 +61,31 @@ int main(void) {
         "with tempfile.TemporaryDirectory() as d:\n"
         "    source = Path(d) / 'probe.safetensors'\n"
         "    source.write_bytes(fixture)\n"
+        "    stage('opening Safetensors file')\n"
         "    with safe_open(source, framework='np', device='cpu') as opened:\n"
+        "        stage('reading file-backed tensor')\n"
         "        assert opened.keys() == ['probe']\n"
         "        a = opened.get_tensor('probe')\n"
         "        assert isinstance(a, np.ndarray) and a.shape == (2,) and a.dtype == np.float32\n"
         "        np.testing.assert_array_equal(a, expected)\n"
+        "    stage('Safetensors file closed')\n"
         "    assert source.read_bytes() == fixture\n"
         "    assert not any(k == 'torch' or k.startswith('torch.') for k in sys.modules)\n"
         "    p = os.path.join(d, 'probe.gguf')\n"
+        "    stage('writing GGUF')\n"
         "    w = GGUFWriter(p, 'llama')\n"
         "    w.add_tensor('probe.weight', a)\n"
         "    w.write_header_to_file()\n"
         "    w.write_kv_data_to_file()\n"
         "    w.write_tensors_to_file()\n"
         "    w.close()\n"
+        "    stage('reading GGUF')\n"
         "    r = GGUFReader(p)\n"
         "    assert r.tensors[0].name == 'probe.weight'\n"
         "    np.testing.assert_array_equal(r.tensors[0].data, expected)\n"
         "    del r\n"
         "print('Static Safetensors to GGUF tensor round trip passed')\n");
+    fputs("probe: finalizing embedded CPython\n", stderr);
     if (Py_FinalizeEx() < 0) return 3;
     return rc != 0;
 }
