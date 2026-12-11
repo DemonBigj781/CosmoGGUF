@@ -1,0 +1,55 @@
+name: Safetensors PyO3 Cosmopolitan x86-64
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths:
+      - .github/workflows/safetensors-pyo3-cosmo.yml
+      - ci/build-cosmo-safetensors-archive.sh
+      - ci/link-cosmo-safetensors-probe.sh
+      - ci/safetensors-embed.c
+      - ci/safetensors-embed-smoke.py
+permissions:
+  contents: read
+  packages: read
+jobs:
+  built-in:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Cross-build the original PyO3 binding for Cosmopolitan
+        run: |
+          mkdir -p probe
+          set -o pipefail
+          bash ci/build-cosmo-safetensors-archive.sh probe 2>&1 | tee probe/archive.log
+      - name: Link against the existing Cosmopolitan CPython and run both import tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/demonbigj781/cosmogguf-runtime:x86_64
+          docker pull "$image"
+          docker inspect --format='{{index .RepoDigests 0}}' "$image" | tee probe/runtime-image.txt
+          docker run --rm --network none -v "$PWD/ci:/ci:ro" -v "$PWD/probe:/probe" "$image" \
+            bash /ci/link-cosmo-safetensors-probe.sh 2>&1 | tee probe/embedded.log
+      - name: Record compiler cache statistics
+        if: always()
+        run: sccache --show-stats | tee probe/sccache-stats.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pyo3-cosmopolitan-x86-64-probe
+          path: |
+            probe/*.log
+            probe/*.txt
+            probe/Cargo.lock
+            probe/pyo3-cosmo.cfg
+            probe/libsafetensors_rust.a
+            probe/safetensors-embed.com
+            probe/SHA256SUMS
