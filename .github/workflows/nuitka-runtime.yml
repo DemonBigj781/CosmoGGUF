@@ -66,6 +66,18 @@ jobs:
             libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
             echo "CPython link dependencies: $libs"
             "$cc" /probe/*.c.o -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -Wl,--start-group "$archive" $libs -Wl,--end-group -o /probe/probe.com
+            echo "Inspecting native linker outputs"
+            ls -la /probe/probe*
+            for candidate in /probe/probe.com.dbg /probe/probe.dbg /probe/probe.com.elf /probe/probe.elf; do
+              if [ -f "$candidate" ] && [ "$(od -An -tx1 -N4 "$candidate" | tr -d " \n")" = 7f454c46 ]; then
+                cp "$candidate" /probe/native.elf
+                break
+              fi
+            done
+            if [ ! -s /probe/native.elf ]; then
+              "$cc" /probe/*.c.o -L"/opt/runtime/cosmos/$TARGET_ARCH/lib" -Wl,--start-group "$archive" $libs -Wl,--end-group -o /probe/native.elf
+            fi
+            test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
             prefix="/opt/runtime/cosmos/$TARGET_ARCH"
             test -f "$prefix/lib/python3.12/encodings/__init__.py"
             test "$(PYTHONHOME="$prefix" /probe/probe.com)" = "{\"result\": 42}"
@@ -105,7 +117,7 @@ jobs:
             cosmo="$PWD/cosmopolitan"
             linker="$cosmo/o/tool/build/apelink"
             test -x "$linker"
-            "$linker" -l "$cosmo/o/x86_64/ape/ape.elf" -l "$cosmo/o/aarch64/ape/ape.elf" -M "$cosmo/ape/ape-m1.c" -o /output/probe-unified.com /inputs/nuitka-probe-x86_64/probe.com /inputs/nuitka-probe-aarch64/probe.com
+            "$linker" -l "$cosmo/o/x86_64/ape/ape.elf" -l "$cosmo/o/aarch64/ape/ape.elf" -M "$cosmo/ape/ape-m1.c" -o /output/probe-unified.com /inputs/nuitka-probe-x86_64/native.elf /inputs/nuitka-probe-aarch64/native.elf
             cd /inputs/nuitka-probe-x86_64/embedded
             zip -qr /output/probe-unified.com lib
             chmod +x /output/probe-unified.com
