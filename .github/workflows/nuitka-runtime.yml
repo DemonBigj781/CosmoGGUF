@@ -118,8 +118,13 @@ jobs:
             linker="$cosmo/o/tool/build/apelink"
             test -x "$linker"
             "$linker" -l "$cosmo/o/x86_64/ape/ape.elf" -l "$cosmo/o/aarch64/ape/ape.elf" -M "$cosmo/ape/ape-m1.c" -o /output/probe-unified.com /inputs/nuitka-probe-x86_64/native.elf /inputs/nuitka-probe-aarch64/native.elf
-            cd /inputs/nuitka-probe-x86_64/embedded
-            zip -qr /output/probe-unified.com lib
+            staging=$(mktemp -d)
+            cp -a /inputs/nuitka-probe-x86_64/embedded/lib/python3.12 "$staging/Lib"
+            cp -a /inputs/nuitka-probe-aarch64/embedded/lib/python3.12/_sysconfigdata* "$staging/Lib/"
+            cd "$staging"
+            test -f Lib/encodings/__init__.py
+            zip -qr /output/probe-unified.com Lib
+            unzip -Z1 /output/probe-unified.com | grep -Fx Lib/encodings/__init__.py
             chmod +x /output/probe-unified.com
           '
           cd output
