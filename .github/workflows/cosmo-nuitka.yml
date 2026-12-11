@@ -1,0 +1,50 @@
+name: Nuitka to Cosmopolitan feasibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths: ['.github/workflows/cosmo-nuitka.yml', 'upstream.lock', 'scripts/fetch-upstream.sh']
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch upstream
+        run: |
+          . ./upstream.lock
+          sh scripts/fetch-upstream.sh "$LLAMA_COMMIT" "$SD_COMMIT"
+      - name: Install baseline dependencies
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r upstream/llama.cpp/requirements.txt
+          python -m pip install nuitka
+      - name: Generate converter C sources
+        timeout-minutes: 20
+        run: |
+          mkdir -p generated
+          python -m nuitka --generate-c-only --nofollow-imports --output-dir=generated --report=generated/report.xml upstream/llama.cpp/convert_hf_to_gguf.py
+          find generated -name '*.c' -print
+          test -n "$(find generated -name '*.c' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuitka-generated-c
+          path: generated/
+      - name: Install Cosmopolitan
+        run: |
+          mkdir -p "$RUNNER_TEMP/cosmocc"
+          curl -fL --retry 3 https://cosmo.zip/pub/cosmocc/cosmocc.zip -o "$RUNNER_TEMP/cosmocc.zip"
+          unzip -q "$RUNNER_TEMP/cosmocc.zip" -d "$RUNNER_TEMP/cosmocc"
+          echo "$RUNNER_TEMP/cosmocc/bin" >> "$GITHUB_PATH"
+      - name: Probe CPython header compatibility with cosmocc
+        run: |
+          mkdir -p probe
+          printf '#include <Python.h>\nint main(void) { Py_Initialize(); Py_Finalize(); return 0; }\n' > probe/python.c
+          include="$(python -c 'import sysconfig; print(sysconfig.get_path("include"))')"
+          cosmocc -I"$include" -c probe/python.c -o probe/python.o
+      # This is deliberately a header/ABI feasibility probe, not a final link.
+      # Host CPython libraries must not be mistaken for Cosmopolitan-built libraries.
