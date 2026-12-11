@@ -1,3 +1,4 @@
+import errno
 import subprocess
 import sys
 import unittest
@@ -6,7 +7,12 @@ binary = sys.argv.pop(1)
 
 class CommandTests(unittest.TestCase):
     def run_command(self, *args):
-        return subprocess.run([binary, *args], capture_output=True, text=True)
+        try:
+            return subprocess.run([binary, *args], capture_output=True, text=True)
+        except OSError as exc:
+            if exc.errno != errno.ENOEXEC or not sys.platform.startswith("linux") or not binary.endswith(".com"):
+                raise
+            return subprocess.run(["/bin/sh", binary, *args], capture_output=True, text=True)
 
     def test_help(self):
         result = self.run_command('--help')
