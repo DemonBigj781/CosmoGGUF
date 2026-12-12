@@ -114,10 +114,10 @@ jobs:
             header=$(find "$PWD/o/lang/python" -name Python.h -print -quit)
             cd "$dir"
             libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
-            # The converter does not use Readline or GNU dbm. CPython registers
-            # both as static built-ins by default in this image. Replace only
+            # The converter does not use Readline, GNU dbm, or native UUIDs. CPython registers
+            # these as static built-ins by default in this image. Replace only
             # the generated inittab member in a private archive, then prove the
-            # link discarded both modules and their libraries on each host.
+            # link discarded these modules and their libraries on each host.
             test -s "$archive"
             test -s "$dir/Modules/config.c"
             test "$(ar t "$archive" | grep -xc config.o)" = 1
@@ -130,7 +130,7 @@ jobs:
             ar rs "$archive" /probe/python-inittab/config.o
             filtered=()
             for lib in $libs; do
-              case "$lib" in -lreadline|-lgdbm|-lgdbm_compat) ;; *) filtered+=("$lib");; esac
+              case "$lib" in -lreadline|-lgdbm|-lgdbm_compat|-luuid) ;; *) filtered+=("$lib");; esac
             done
             libs="${filtered[*]}"
             core=$(find /probe/build -name "_multiarray_umath*.a" -print -quit)
@@ -183,8 +183,8 @@ jobs:
             test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
             nm --defined-only /probe/native.elf > /probe/native-symbols.txt
             test -s /probe/native-symbols.txt
-            if grep -E "[[:space:]](PyInit_readline|PyInit__gdbm|readline|rl_readline_version|gdbm_[[:alnum:]_]+)$" /probe/native-symbols.txt; then
-              echo "An excluded GNU component is still statically linked" >&2
+            if grep -E "[[:space:]](PyInit_readline|PyInit__gdbm|PyInit__uuid|readline|rl_readline_version|gdbm_[[:alnum:]_]+|uuid_[[:alnum:]_]+|random_get_bytes)$" /probe/native-symbols.txt; then
+              echo "An excluded native component is still statically linked" >&2
               exit 1
             fi
             ulimit -c 0

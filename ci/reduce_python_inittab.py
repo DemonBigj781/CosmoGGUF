@@ -1,4 +1,4 @@
-"""Remove two unused GNU modules from a CPython 3.12 generated inittab.
+"""Remove unused native I/O modules from a CPython 3.12 generated inittab.
 
 This does not edit the original source or archive. The workflow recompiles
 the table into a private copy of the archive and checks the linked image.
@@ -10,7 +10,8 @@ import sys
 
 
 def reduce_inittab(source: str) -> str:
-    for name, init in (("readline", "PyInit_readline"), ("_gdbm", "PyInit__gdbm")):
+    for name, init in (("readline", "PyInit_readline"), ("_gdbm", "PyInit__gdbm"),
+                       ("_uuid", "PyInit__uuid")):
         pattern = rf'^[ \t]*\{{\s*"{name}"\s*,\s*{init}\s*\}}\s*,[ \t]*\n'
         source, count = re.subn(pattern, "", source, flags=re.MULTILINE)
         if count != 1:
