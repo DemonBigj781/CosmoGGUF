@@ -20,6 +20,7 @@ on:
       - 'docs/STANDALONE-PREVIEW.md'
       - 'tests/test_upstream_conversion.py'
       - 'upstream.lock'
+      - 'versions.json'
       - 'tests/test_sentencepiece_vocab.py'
 permissions:
   contents: read
@@ -102,6 +103,20 @@ jobs:
         run: |
           set -o pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          python3 - <<'PY_VERSION'
+          import json, re
+          from pathlib import Path
+          release = json.loads(Path("versions.json").read_text())
+          pins = dict(line.split("=", 1) for line in Path("upstream.lock").read_text().splitlines())
+          version = release["version"]
+          assert re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9]+(?:\.[0-9]+){2}){1,2}", version)
+          assert release["llama_cpp"]["commit"] == pins["LLAMA_COMMIT"]
+          fields = [release["cosmogguf"], release["llama_cpp"]["base_version"]]
+          if release["gguf"]["independently_versioned"]:
+              fields.append(release["gguf"]["python_package_version"])
+          assert version == "-".join(fields)
+          Path("probe/version.h").write_text(f'#define COSMOGGUF_VERSION "{version}"\n')
+          PY_VERSION
           debug_args=()
           if [ "${{ matrix.arch }}" = aarch64 ]; then debug_args+=(--cap-add=SYS_PTRACE); fi
           docker run --rm "${debug_args[@]}" -e TARGET_ARCH="${{ matrix.arch }}" -v "$PWD/probe:/probe" -v "$PWD/ci:/ci:ro" -v "$PWD/numpy-cache:/cache:ro" ghcr.io/demonbigj781/cosmogguf-runtime@sha256:${{ matrix.digest }} bash -ec '
@@ -143,7 +158,7 @@ jobs:
             cp /ci/gguf-full.c /probe/register.c
             st_archive=/probe/safetensors/libsafetensors_rust.a
             bridge=()
-            register_flags=()
+            register_flags=(-include /probe/version.h)
             if [ "$TARGET_ARCH" = aarch64 ]; then
               nm -u "$st_archive" > /probe/rust-undefined.txt
               nm -g --defined-only "$st_archive" > /probe/rust-defined.txt
@@ -162,7 +177,7 @@ jobs:
               st_archive=/probe/safetensors-rust-arm64.a
               "$cc" -O2 -Wall -Wextra -Werror -c /ci/arm64-rust-stat.c -o /probe/arm64-rust-stat.o
               bridge=(/probe/arm64-rust-stat.o)
-              register_flags=(-DCOSMOGGUF_RUST_ARM_STAT)
+              register_flags+=(-DCOSMOGGUF_RUST_ARM_STAT)
             fi
             "$cc" "${register_flags[@]}" -I"$(dirname "$header")" -I"$dir" -c /probe/register.c -o /probe/register.o
             deps=$(find /probe/build -name "lib*.a" -print)
@@ -368,12 +383,15 @@ jobs:
           cmp verified-ape/gguf-unified.com preview/CosmoGGUF.com
           install -m 0644 docs/STANDALONE-PREVIEW.md preview/README.md
           git rev-parse HEAD > preview/REVISION
+          install -m 0644 versions.json preview/VERSIONS.json
           cd preview
-          sha256sum CosmoGGUF.com > SHA256SUMS
+          version=$(python3 -c 'import json; print(json.load(open("VERSIONS.json"))["version"])')
+          echo "COSMOGGUF_ARTIFACT_VERSION=$version" >> "$GITHUB_ENV"
+          sha256sum CosmoGGUF.com VERSIONS.json > SHA256SUMS
           sha256sum -c SHA256SUMS
           bash ../tests/test_preview_cli.sh CosmoGGUF.com
       - uses: actions/upload-artifact@v4
         with:
-          name: cosmogguf-0.1.0-preview
+          name: cosmogguf-${{ env.COSMOGGUF_ARTIFACT_VERSION }}-cpu-candidate
           path: preview/
           if-no-files-found: error

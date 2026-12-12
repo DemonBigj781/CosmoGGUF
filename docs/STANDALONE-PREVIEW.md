@@ -1,4 +1,4 @@
-# CosmoGGUF 0.1.0 preview
+# CosmoGGUF CPU candidate
 
 This optional developer preview converts a narrow subset of local dense Llama
 models to GGUF. It is separate from EasyDiffusion and does not require an
@@ -10,7 +10,7 @@ CUDA, ROCm, or Vulkan.
 ## Get and run it
 
 From the successful **Unified GGUF roundtrip APE** workflow run on Main, download
-the `cosmogguf-0.1.0-preview` artifact (GitHub sign-in may be required). It is a
+the `cosmogguf-0.0.1-1.1.1-cpu-candidate` artifact (GitHub sign-in may be required). It is a
 CI artifact, not a public GitHub Release. Extract it and run on Linux:
 
 ```sh
@@ -22,7 +22,12 @@ env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash ./CosmoGGUF.com convert-
 
 Use a new `.gguf` filename on a filesystem that supports hard links. The output
 is only published after successful conversion; existing files are never replaced.
-`REVISION` records the exact source commit. CI tests the same executable bytes
+`REVISION` records the exact source commit. `VERSIONS.json` records the
+CosmoGGUF primary version (0.0.1), upstream llama.cpp base version (1.1.1),
+exact development revision, bundled gguf-py package version (0.19.0), and
+GGUF file format version (3). The latter two are distinct. This build embeds
+gguf-py from that same source revision, so there is no independent tertiary
+suffix. It does not embed the llama.cpp inference runtime. CI tests the same executable bytes
 on x86-64 and ARM64 Linux. Other operating systems are not verified.
 
 ## Supported input

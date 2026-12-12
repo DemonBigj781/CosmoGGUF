@@ -1,6 +1,9 @@
 #include <Python.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef COSMOGGUF_VERSION
+#define COSMOGGUF_VERSION "0.0.0"
+#endif
 extern PyObject *PyInit__multiarray_umath(void);
 extern PyObject *PyInit__simd(void);
 extern PyObject *PyInit__pocketfft_umath(void);
@@ -61,7 +64,7 @@ static int run_llama_command(const char *module_name, const char *input, const c
 }
 
 static void print_usage(FILE *stream) {
-    fputs("CosmoGGUF 0.1.0-preview\n"
+    fputs("CosmoGGUF " COSMOGGUF_VERSION "\n"
           "Usage: CosmoGGUF.com convert-llama-f32 MODEL_DIRECTORY OUTPUT.gguf\n"
           "       CosmoGGUF.com quantize-llama-q4-0 INPUT.gguf OUTPUT.gguf\n"
           "       CosmoGGUF.com quantize-llama-q1-0 INPUT.gguf OUTPUT.gguf\n"
@@ -75,7 +78,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-        puts("CosmoGGUF 0.1.0-preview");
+        puts("CosmoGGUF " COSMOGGUF_VERSION);
         return 0;
     }
     const int vocab_probe = argc == 3 && strcmp(argv[1], "--probe-vocab") == 0;

@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1-1.1.1",
+  "cosmogguf": "0.0.1",
+  "llama_cpp": {
+    "base_version": "1.1.1",
+    "source_version": "1.1.1-dev",
+    "commit": "c47b51df1921e6ae554492f97b79733f7207250a",
+    "native_runtime_bundled": false
+  },
+  "gguf": {
+    "python_package_version": "0.19.0",
+    "source": "gguf-py from the same llama.cpp commit",
+    "independently_versioned": false,
+    "file_format_version": 3
+  }
+}
