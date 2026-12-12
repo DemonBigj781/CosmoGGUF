@@ -21,6 +21,7 @@ on:
       - 'tests/test_upstream_conversion.py'
       - 'upstream.lock'
       - 'versions.json'
+      - 'LICENSE'
       - 'tests/test_sentencepiece_vocab.py'
 permissions:
   contents: read
@@ -384,10 +385,11 @@ jobs:
           install -m 0644 docs/STANDALONE-PREVIEW.md preview/README.md
           git rev-parse HEAD > preview/REVISION
           install -m 0644 versions.json preview/VERSIONS.json
+          install -m 0644 LICENSE preview/LICENSE
           cd preview
           version=$(python3 -c 'import json; print(json.load(open("VERSIONS.json"))["version"])')
           echo "COSMOGGUF_ARTIFACT_VERSION=$version" >> "$GITHUB_ENV"
-          sha256sum CosmoGGUF.com VERSIONS.json > SHA256SUMS
+          sha256sum CosmoGGUF.com VERSIONS.json LICENSE > SHA256SUMS
           sha256sum -c SHA256SUMS
           bash ../tests/test_preview_cli.sh CosmoGGUF.com
       - uses: actions/upload-artifact@v4
