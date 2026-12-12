@@ -36,7 +36,7 @@ jobs:
         run: |
           cmake -S upstream/llama.cpp -B upstream/llama-build \
             -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF \
-            -DGGML_CUDA=OFF -DGGML_HIP=OFF -DLLAMA_BUILD_COMMON=OFF \
+            -DGGML_CUDA=OFF -DGGML_HIP=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_OPENSSL=OFF \
             -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=ON
           cmake --build upstream/llama-build --target llama-simple --parallel 2
