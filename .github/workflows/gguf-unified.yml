@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/gguf-unified.yml'
       - 'ci/gguf-full.c'
+      - 'ci/reduce_python_inittab.py'
+      - 'tests/test_python_inittab.py'
       - 'ci/arm64-rust-stat.c'
       - 'python/sentencepiece_vocab.py'
       - 'python/local_llama_f32.py'
@@ -72,6 +74,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Test CPython inittab transformation
+        run: python tests/test_python_inittab.py
       - name: Stage generated Python package files from matching upstream wheel
         run: |
           python -m pip install --no-deps --target probe/wheel numpy==2.2.6
@@ -110,6 +114,25 @@ jobs:
             header=$(find "$PWD/o/lang/python" -name Python.h -print -quit)
             cd "$dir"
             libs=$("$dir/python" -c "import sysconfig; print(\" \".join(str(sysconfig.get_config_var(k) or \"\") for k in (\"MODLIBS\",\"LIBS\",\"SYSLIBS\")))")
+            # The converter does not use Readline or GNU dbm. CPython registers
+            # both as static built-ins by default in this image. Replace only
+            # the generated inittab member in a private archive, then prove the
+            # link discarded both modules and their libraries on each host.
+            test -s "$archive"
+            test -s "$dir/Modules/config.c"
+            test "$(ar t "$archive" | grep -xc config.o)" = 1
+            mkdir -p /probe/python-inittab
+            python3 /ci/reduce_python_inittab.py "$dir/Modules/config.c" /probe/python-inittab/config.c
+            "$cc" -O2 -DPy_BUILD_CORE -I"$(dirname "$header")" -I"$dir" \
+              -c /probe/python-inittab/config.c -o /probe/python-inittab/config.o
+            cp "$archive" /probe/python-inittab/libpython3.12.a
+            archive=/probe/python-inittab/libpython3.12.a
+            ar rs "$archive" /probe/python-inittab/config.o
+            filtered=()
+            for lib in $libs; do
+              case "$lib" in -lreadline|-lgdbm|-lgdbm_compat) ;; *) filtered+=("$lib");; esac
+            done
+            libs="${filtered[*]}"
             core=$(find /probe/build -name "_multiarray_umath*.a" -print -quit)
             test -n "$core"
             nm -g --defined-only "$core" > /probe/core-symbols.txt
@@ -158,6 +181,12 @@ jobs:
               "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/native.elf
             fi
             test "$(od -An -tx1 -N4 /probe/native.elf | tr -d " \n")" = 7f454c46
+            nm --defined-only /probe/native.elf > /probe/native-symbols.txt
+            test -s /probe/native-symbols.txt
+            if grep -E "[[:space:]](PyInit_readline|PyInit__gdbm|readline|rl_readline_version|gdbm_[[:alnum:]_]+)$" /probe/native-symbols.txt; then
+              echo "An excluded GNU component is still statically linked" >&2
+              exit 1
+            fi
             ulimit -c 0
             if PYTHONHOME="$prefix" PYTHONPATH=/probe/site /probe/numpy-core.com; then
               :

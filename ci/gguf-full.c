@@ -117,6 +117,7 @@ int main(int argc, char **argv) {
     }
     int rc = PyRun_SimpleString(
         "import sys\n"
+        "assert not any(name in sys.builtin_module_names for name in (\"readline\", \"_gdbm\"))\n"
         "import faulthandler\n"
         "faulthandler.enable()\n"
         "def stage(name): print('probe: ' + name, file=sys.stderr, flush=True)\n"
