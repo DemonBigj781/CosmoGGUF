@@ -36,9 +36,34 @@ static int run_vocab_probe(const char *path) {
         "print(json.dumps([(p.text, p.score, p.kind) for p in pieces]))\n");
 }
 
+static int run_llama_probe(const char *input, const char *output) {
+    int rc = 1;
+    PyObject *module = PyImport_ImportModule("local_llama_f32");
+    PyObject *main_fn = module ? PyObject_GetAttrString(module, "main") : NULL;
+    PyObject *args = main_fn ? PyList_New(0) : NULL;
+    PyObject *in = args ? PyUnicode_DecodeFSDefault(input) : NULL;
+    PyObject *out = in ? PyUnicode_DecodeFSDefault(output) : NULL;
+    PyObject *result = NULL;
+    if (out && PyList_Append(args, in) == 0 && PyList_Append(args, out) == 0)
+        result = PyObject_CallFunctionObjArgs(main_fn, args, NULL);
+    if (result) {
+        long status = PyLong_AsLong(result);
+        if (!PyErr_Occurred() && (status == 0 || status == 2)) rc = (int)status;
+    }
+    if (PyErr_Occurred()) PyErr_Print();
+    Py_XDECREF(result);
+    Py_XDECREF(out);
+    Py_XDECREF(in);
+    Py_XDECREF(args);
+    Py_XDECREF(main_fn);
+    Py_XDECREF(module);
+    return rc;
+}
+
 int main(int argc, char **argv) {
     const int vocab_probe = argc == 3 && strcmp(argv[1], "--probe-vocab") == 0;
-    if (argc != 1 && !vocab_probe) return 2;
+    const int llama_probe = argc == 4 && strcmp(argv[1], "--probe-convert-llama-f32") == 0;
+    if (argc != 1 && !vocab_probe && !llama_probe) return 2;
     if (PyImport_AppendInittab("safetensors._safetensors_rust", PyInit__safetensors_rust) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._multiarray_umath", PyInit__multiarray_umath) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._simd", PyInit__simd) < 0) return 2;
@@ -61,6 +86,14 @@ int main(int argc, char **argv) {
         int rc = run_vocab_probe(argv[2]);
         if (Py_FinalizeEx() < 0) return 3;
         return rc != 0;
+    }
+    if (llama_probe) {
+        int rc = run_llama_probe(argv[2], argv[3]);
+        if (Py_FinalizeEx() < 0) return 3;
+#ifdef COSMOGGUF_RUST_ARM_STAT
+        if (rc == 0 && !cosmo_gguf_rust_fstat_used()) return 4;
+#endif
+        return rc;
     }
     int rc = PyRun_SimpleString(
         "import sys\n"

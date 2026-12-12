@@ -51,3 +51,21 @@ SentencePiece library with an offline fixture, including byte fallback,
 Unicode and user-defined/control tokens. Empty and truncated files must
 fail. This probe does not implement tokenization, invent GGUF token mappings,
 or make full standalone model conversion operational.
+
+### Full-model portable acceptance probe
+
+The test executable accepts `--probe-convert-llama-f32 MODEL_DIR OUT.gguf`.
+The path intentionally rejects anything outside a small, unsharded, dense
+Llama F32 checkpoint with the minimal configuration, untied weights, and
+basic SentencePiece vocabulary. It streams arrays through the original
+Safetensors reader and gguf-py writer, using upstream tensor names. A patch
+against the pinned llama.cpp commit moves the original attention layout
+method unchanged into a framework-neutral module used by both converter
+paths. The host oracle runs completely unmodified upstream code.
+
+The probe refuses existing outputs and publishes only after complete writes.
+CI checks exact expected tensors and tokenizer metadata on both native
+architectures. x86-64 additionally compares with the host oracle and evaluates
+a CPU prompt from the portable output. Shards, quantization, other model
+families, hosted downloads, hardware acceleration and release packaging are
+outside this gate.

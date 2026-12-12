@@ -1,0 +1,41 @@
+diff --git a/conversion/llama.py b/conversion/llama.py
+index 8596cc3..bb42c7a 100644
+--- a/conversion/llama.py
++++ b/conversion/llama.py
+@@ -12,6 +12,7 @@ if TYPE_CHECKING:
+     from torch import Tensor
+ 
+ from .base import ModelBase, TextModel, gguf, logger
++import gguf.llama_layout
+ 
+ 
+ @ModelBase.register(
+@@ -173,13 +174,7 @@ class LlamaModel(TextModel):
+             rope_dim = hparams["hidden_size"] // hparams["num_attention_heads"]
+         self.gguf_writer.add_rope_dimension_count(rope_dim)
+ 
+-    @staticmethod
+-    def permute(weights: Tensor, n_head: int, n_head_kv: int | None):
+-        if n_head_kv is not None and n_head != n_head_kv:
+-            n_head = n_head_kv
+-        return (weights.reshape(n_head, 2, weights.shape[0] // n_head // 2, *weights.shape[1:])
+-                .swapaxes(1, 2)
+-                .reshape(weights.shape))
++    permute = staticmethod(gguf.llama_layout.permute_llama_attention)
+ 
+     def _transform_fp8_scale(self, name: str, scale: Tensor) -> tuple[Tensor, ...] | None:
+         if type(self).modify_tensors is not LlamaModel.modify_tensors:
+diff --git a/gguf-py/gguf/llama_layout.py b/gguf-py/gguf/llama_layout.py
+new file mode 100644
+index 0000000..1f99961
+--- /dev/null
++++ b/gguf-py/gguf/llama_layout.py
+@@ -0,0 +1,8 @@
++"""Framework-neutral Llama attention row layout from the upstream converter."""
++
++def permute_llama_attention(weights, n_head: int, n_head_kv: int | None):
++    if n_head_kv is not None and n_head != n_head_kv:
++        n_head = n_head_kv
++    return (weights.reshape(n_head, 2, weights.shape[0] // n_head // 2, *weights.shape[1:])
++            .swapaxes(1, 2)
++            .reshape(weights.shape))

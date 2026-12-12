@@ -8,6 +8,11 @@ on:
       - 'ci/gguf-full.c'
       - 'ci/arm64-rust-stat.c'
       - 'python/sentencepiece_vocab.py'
+      - 'python/local_llama_f32.py'
+      - 'patches/llama-shared-attention-layout.patch'
+      - 'tests/test_portable_conversion.py'
+      - 'tests/test_upstream_conversion.py'
+      - 'upstream.lock'
       - 'tests/test_sentencepiece_vocab.py'
 permissions:
   contents: read
@@ -71,12 +76,16 @@ jobs:
           test -f probe/wheel/numpy/version.py
           test -f probe/wheel/numpy/__config__.py
           git clone --no-checkout https://github.com/ggml-org/llama.cpp.git probe/llama
-          git -C probe/llama checkout c47b51df1921e6ae554492f97b79733f7207250a
+          revision=$(sed -n 's/^LLAMA_COMMIT=//p' upstream.lock)
+          git -C probe/llama checkout "$revision"
+          test "$(git -C probe/llama rev-parse HEAD)" = "$revision"
+          git -C probe/llama apply --check "$PWD/patches/llama-shared-attention-layout.patch"
+          git -C probe/llama apply "$PWD/patches/llama-shared-attention-layout.patch"
           python -m pip install --target probe/wheel --no-deps ./probe/llama/gguf-py
           python -m pip install --target probe/wheel --no-deps tqdm==4.67.1 pyyaml==6.0.2
           python -m pip install --target probe/wheel --no-deps protobuf==6.33.5 sentencepiece==0.2.1
           cp probe/wheel/sentencepiece/sentencepiece_model_pb2.py probe/wheel/
-          cp python/sentencepiece_vocab.py probe/wheel/
+          cp python/sentencepiece_vocab.py python/local_llama_f32.py probe/wheel/
           find probe/wheel -type f -name "*.so" -delete
       - name: Link and initialize static extension
         env:
@@ -133,7 +142,7 @@ jobs:
             "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
             cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/wheel/safetensors /probe/site/
-            cp -a /probe/wheel/google /probe/wheel/sentencepiece_model_pb2.py /probe/wheel/sentencepiece_vocab.py /probe/site/
+            cp -a /probe/wheel/google /probe/wheel/sentencepiece_model_pb2.py /probe/wheel/sentencepiece_vocab.py /probe/wheel/local_llama_f32.py /probe/site/
             test -f /probe/site/numpy/version.py
             test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
@@ -247,3 +256,40 @@ jobs:
         env:
           COSMOGGUF_VOCAB_APE: ./verified-ape/gguf-unified.com
         run: python tests/test_sentencepiece_vocab.py
+
+      - name: Fetch unchanged pinned llama.cpp for verification
+        run: |
+          revision=$(sed -n 's/^LLAMA_COMMIT=//p' upstream.lock)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git init -q upstream/llama.cpp
+          git -C upstream/llama.cpp fetch --depth=1 https://github.com/ggml-org/llama.cpp.git "$revision"
+          git -C upstream/llama.cpp checkout --detach FETCH_HEAD
+          test "$(git -C upstream/llama.cpp rev-parse HEAD)" = "$revision"
+      - name: Install host fixture and GGUF inspection packages
+        run: |
+          python -m pip install numpy==2.2.6 safetensors==0.5.3 tqdm==4.67.1 pyyaml==6.0.2 requests==2.34.2
+      - name: Verify complete portable F32 model bytes on both native runners
+        env:
+          COSMOGGUF_CONVERTER_APE: ./verified-ape/gguf-unified.com
+        run: python tests/test_portable_conversion.py upstream/llama.cpp
+      - name: Build the pinned reference CPU runtime and dependencies
+        if: runner.arch == 'X64'
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0
+          python -m pip install transformers==4.57.6 sentencepiece==0.2.3
+          cmake -S upstream/llama.cpp -B upstream/llama-build \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF \
+            -DGGML_CUDA=OFF -DGGML_HIP=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build upstream/llama-build --target llama-simple --parallel 2
+          test -x upstream/llama-build/bin/llama-simple
+      - name: Compare with upstream and evaluate a prompt from portable output
+        if: runner.arch == 'X64'
+        env:
+          COSMOGGUF_CONVERTER_APE: ./verified-ape/gguf-unified.com
+          COSMOGGUF_LLAMA_SIMPLE: upstream/llama-build/bin/llama-simple
+          COSMOGGUF_COMPARE_UPSTREAM: "1"
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: python tests/test_portable_conversion.py upstream/llama.cpp
