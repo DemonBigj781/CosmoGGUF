@@ -311,6 +311,7 @@ jobs:
       - name: Verify portable CPU Q4_0 output on both native runners
         env:
           COSMOGGUF_QUANT_APE: ./verified-ape/CosmoGGUF.com
+          PYTHONPATH: ${{ github.workspace }}/upstream/llama.cpp/gguf-py
         run: python tests/test_cpu_quantization.py
       - name: Build the pinned reference CPU runtime and dependencies
         if: runner.arch == 'X64'
@@ -339,6 +340,7 @@ jobs:
         if: runner.arch == 'X64'
         env:
           COSMOGGUF_QUANT_APE: ./verified-ape/CosmoGGUF.com
+          PYTHONPATH: ${{ github.workspace }}/upstream/llama.cpp/gguf-py
           COSMOGGUF_LLAMA_QUANTIZE: upstream/llama-build/bin/llama-quantize
           COSMOGGUF_LLAMA_SIMPLE: upstream/llama-build/bin/llama-simple
         run: python tests/test_cpu_quantization.py
