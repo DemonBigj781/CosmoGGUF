@@ -41,7 +41,7 @@ Q_ROWS = [0, 2, 1, 3, 4, 6, 5, 7]
 K_ROWS = {2: Q_ROWS, 1: [0, 2, 1, 3]}
 
 
-def write_fixture(model, kv_heads=2):
+def write_fixture(model, kv_heads=2, hidden=8):
     model.mkdir()
     corpus = model / "corpus.txt"
     corpus.write_text("the quick brown fox jumps over the lazy dog\n" * 8,
@@ -52,7 +52,7 @@ def write_fixture(model, kv_heads=2):
         unk_id=0, bos_id=1, eos_id=2, num_threads=1, minloglevel=2,
     )
     vocab = spm.SentencePieceProcessor(model_file=str(model / "tokenizer.model"))
-    hidden, intermediate, vocab_size = 8, 16, vocab.get_piece_size()
+    intermediate, vocab_size = 2 * hidden, vocab.get_piece_size()
     (model / "config.json").write_text(json.dumps({
         "architectures": ["LlamaForCausalLM"],
         "model_type": "llama",
@@ -74,7 +74,7 @@ def write_fixture(model, kv_heads=2):
         "model.norm.weight": (hidden,),
         "lm_head.weight": (vocab_size, hidden),
         **{f"model.layers.0.self_attn.{p}_proj.weight": (hidden, hidden) for p in "qo"},
-        **{f"model.layers.0.self_attn.{p}_proj.weight": (4 * kv_heads, hidden) for p in "kv"},
+        **{f"model.layers.0.self_attn.{p}_proj.weight": (hidden // 2 * kv_heads, hidden) for p in "kv"},
         "model.layers.0.input_layernorm.weight": (hidden,),
         "model.layers.0.post_attention_layernorm.weight": (hidden,),
         "model.layers.0.mlp.gate_proj.weight": (intermediate, hidden),

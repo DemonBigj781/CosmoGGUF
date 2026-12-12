@@ -11,6 +11,8 @@ on:
       - 'ci/arm64-rust-stat.c'
       - 'python/sentencepiece_vocab.py'
       - 'python/local_llama_f32.py'
+      - 'python/local_llama_q4.py'
+      - 'tests/test_cpu_quantization.py'
       - 'patches/llama-shared-attention-layout.patch'
       - 'tests/test_portable_conversion.py'
       - 'tests/test_preview_cli.sh'
@@ -91,7 +93,7 @@ jobs:
           python -m pip install --target probe/wheel --no-deps tqdm==4.67.1 pyyaml==6.0.2
           python -m pip install --target probe/wheel --no-deps protobuf==6.33.5 sentencepiece==0.2.1
           cp probe/wheel/sentencepiece/sentencepiece_model_pb2.py probe/wheel/
-          cp python/sentencepiece_vocab.py python/local_llama_f32.py probe/wheel/
+          cp python/sentencepiece_vocab.py python/local_llama_f32.py python/local_llama_q4.py probe/wheel/
           find probe/wheel -type f -name "*.so" -delete
       - name: Link and initialize static extension
         env:
@@ -167,7 +169,7 @@ jobs:
             "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
             cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/wheel/safetensors /probe/site/
-            cp -a /probe/wheel/google /probe/wheel/sentencepiece_model_pb2.py /probe/wheel/sentencepiece_vocab.py /probe/wheel/local_llama_f32.py /probe/site/
+            cp -a /probe/wheel/google /probe/wheel/sentencepiece_model_pb2.py /probe/wheel/sentencepiece_vocab.py /probe/wheel/local_llama_f32.py /probe/wheel/local_llama_q4.py /probe/site/
             test -f /probe/site/numpy/version.py
             test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
@@ -306,6 +308,10 @@ jobs:
         env:
           COSMOGGUF_CONVERTER_APE: ./verified-ape/CosmoGGUF.com
         run: python tests/test_portable_conversion.py upstream/llama.cpp
+      - name: Verify portable CPU Q4_0 output on both native runners
+        env:
+          COSMOGGUF_QUANT_APE: ./verified-ape/CosmoGGUF.com
+        run: python tests/test_cpu_quantization.py
       - name: Build the pinned reference CPU runtime and dependencies
         if: runner.arch == 'X64'
         run: |
@@ -314,10 +320,11 @@ jobs:
           cmake -S upstream/llama.cpp -B upstream/llama-build \
             -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF \
             -DGGML_CUDA=OFF -DGGML_HIP=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_OPENSSL=OFF \
-            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=ON
-          cmake --build upstream/llama-build --target llama-simple --parallel 2
+          cmake --build upstream/llama-build --target llama-simple llama-quantize --parallel 2
           test -x upstream/llama-build/bin/llama-simple
+          test -x upstream/llama-build/bin/llama-quantize
       - name: Compare with upstream and evaluate a prompt from portable output
         if: runner.arch == 'X64'
         env:
@@ -327,6 +334,14 @@ jobs:
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
         run: python tests/test_portable_conversion.py upstream/llama.cpp
+
+      - name: Compare Q4_0 with upstream and evaluate the portable output on CPU
+        if: runner.arch == 'X64'
+        env:
+          COSMOGGUF_QUANT_APE: ./verified-ape/CosmoGGUF.com
+          COSMOGGUF_LLAMA_QUANTIZE: upstream/llama-build/bin/llama-quantize
+          COSMOGGUF_LLAMA_SIMPLE: upstream/llama-build/bin/llama-simple
+        run: python tests/test_cpu_quantization.py
 
   package-preview:
     needs: [verify-unified]

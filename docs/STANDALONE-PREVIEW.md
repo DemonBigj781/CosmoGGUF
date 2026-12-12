@@ -3,8 +3,9 @@
 This optional developer preview converts a narrow subset of local dense Llama
 models to GGUF. It is separate from EasyDiffusion and does not require an
 installed Python, Torch, or llama.cpp for conversion. It does not access
-Hugging Face or download models, and it does not perform inference or
-quantization. No CUDA, ROCm, or Vulkan is needed for conversion.
+Hugging Face, download models, or perform inference. In addition to conversion,
+it provides a separate experimental CPU Q4_0 command. Neither command requires
+CUDA, ROCm, or Vulkan.
 
 ## Get and run it
 
@@ -39,3 +40,23 @@ sidecars, sharded weights, other dtypes, custom RoPE, and other architectures
 are outside this preview. Do not remove metadata from a real model to force
 conversion. CI compares synthetic fixtures against unmodified upstream llama.cpp
 and evaluates the resulting GGUF models on a separate x86-64 CPU runtime.
+
+## CPU quantization experiment
+
+After producing a compatible F32 GGUF, run the standalone quantizer on that
+file. Choose a fresh output filename.
+
+```sh
+env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash ./CosmoGGUF.com quantize-llama-q4-0 /path/to/f32.gguf /path/to/new-q4.gguf
+```
+
+This path uses the existing pinned gguf-py Q4_0 CPU kernel with the embedded
+NumPy runtime. It quantizes the two-dimensional weights, keeps the one-dimensional
+norm scales in F32, and does not modify the F32 input. Hidden and feed-forward
+widths must be multiples of the 32-value Q4_0 block. The input must be from
+the supported dense Llama F32 subset; requantization and split files are refused.
+Q4_0 is the only quantization format in this experiment, not Q4_K or an
+importance-matrix quantizer. Validation uses synthetic complete models and is
+not a model quality benchmark. CI requires the same CPU conversion path on both
+Linux architectures and checks against the pinned native Q4_0 oracle and x86-64
+CPU inference. CPU Q1 is a separate next milestone; GPU work is deferred.

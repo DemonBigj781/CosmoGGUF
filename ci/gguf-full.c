@@ -36,9 +36,9 @@ static int run_vocab_probe(const char *path) {
         "print(json.dumps([(p.text, p.score, p.kind) for p in pieces]))\n");
 }
 
-static int run_llama_conversion(const char *input, const char *output) {
+static int run_llama_command(const char *module_name, const char *input, const char *output) {
     int rc = 1;
-    PyObject *module = PyImport_ImportModule("local_llama_f32");
+    PyObject *module = PyImport_ImportModule(module_name);
     PyObject *main_fn = module ? PyObject_GetAttrString(module, "main") : NULL;
     PyObject *args = main_fn ? PyList_New(0) : NULL;
     PyObject *in = args ? PyUnicode_DecodeFSDefault(input) : NULL;
@@ -63,6 +63,7 @@ static int run_llama_conversion(const char *input, const char *output) {
 static void print_usage(FILE *stream) {
     fputs("CosmoGGUF 0.1.0-preview\n"
           "Usage: CosmoGGUF.com convert-llama-f32 MODEL_DIRECTORY OUTPUT.gguf\n"
+          "       CosmoGGUF.com quantize-llama-q4-0 INPUT.gguf OUTPUT.gguf\n"
           "       CosmoGGUF.com --help | --version\n"
           "Offline preview for small, unsharded dense Llama F32 models.\n", stream);
 }
@@ -80,7 +81,8 @@ int main(int argc, char **argv) {
     const int convert_llama = argc == 4 &&
         (strcmp(argv[1], "convert-llama-f32") == 0 ||
          strcmp(argv[1], "--probe-convert-llama-f32") == 0);
-    if (argc != 1 && !vocab_probe && !convert_llama) {
+    const int quantize_llama = argc == 4 && strcmp(argv[1], "quantize-llama-q4-0") == 0;
+    if (argc != 1 && !vocab_probe && !convert_llama && !quantize_llama) {
         print_usage(stderr);
         return 2;
     }
@@ -107,11 +109,12 @@ int main(int argc, char **argv) {
         if (Py_FinalizeEx() < 0) return 3;
         return rc != 0;
     }
-    if (convert_llama) {
-        int rc = run_llama_conversion(argv[2], argv[3]);
+    if (convert_llama || quantize_llama) {
+        const char *module = convert_llama ? "local_llama_f32" : "local_llama_q4";
+        int rc = run_llama_command(module, argv[2], argv[3]);
         if (Py_FinalizeEx() < 0) return 3;
 #ifdef COSMOGGUF_RUST_ARM_STAT
-        if (rc == 0 && !cosmo_gguf_rust_fstat_used()) return 4;
+        if (convert_llama && rc == 0 && !cosmo_gguf_rust_fstat_used()) return 4;
 #endif
         return rc;
     }

@@ -7,6 +7,7 @@ cd "$scratch"
 run() { env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash -c '"$@"' bash "$exe" "$@"; }
 run --help > help
 grep -Fq 'convert-llama-f32 MODEL_DIRECTORY OUTPUT.gguf' help
+grep -Fq 'quantize-llama-q4-0 INPUT.gguf OUTPUT.gguf' help
 grep -Fiq 'preview' help
 test "$(run --version)" = 'CosmoGGUF 0.1.0-preview'
 rc=0
