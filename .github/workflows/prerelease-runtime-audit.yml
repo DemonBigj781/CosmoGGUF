@@ -1,0 +1,77 @@
+name: CosmoGGUF prerelease runtime provenance
+on:
+  workflow_dispatch:
+  push:
+    branches: [Main]
+    paths:
+      - '.github/workflows/prerelease-runtime-audit.yml'
+permissions:
+  contents: read
+  actions: read
+  packages: read
+jobs:
+  runtime-evidence:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            digest: e90ff7318b8208afce710e770b9555d825cc86536259ee10f97172d8120a7487
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            digest: 7a311e1ed04cf15e738d5fbf7bfa7fc87083563a34ad87be68f2c074aaa709db
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 49009876800
+          github-token: ${{ github.token }}
+          name: gguf-native-${{ matrix.arch }}
+          path: verified
+      - name: Record the shipped native ELF and compiler evidence
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          IMAGE_DIGEST: ${{ matrix.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p evidence
+          sha256sum verified/native.elf > evidence/native-sha256.txt
+          nm --defined-only verified/native.elf > /tmp/native-symbols.txt
+          test -s /tmp/native-symbols.txt
+          awk '$NF ~ /^(PyInit_|BZ2_|XML_|SSL_|OpenSSL_|sqlite3_open|initscr|uuid_generate|gdbm_|rl_readline_|__gxx_personality|_Unwind_Resume)/ {print $NF}' \
+            /tmp/native-symbols.txt | sort -u > evidence/selected-linked-symbols.txt
+          if grep -E '[[:space:]](PyInit_readline|PyInit__gdbm|readline|rl_readline_version|gdbm_[[:alnum:]_]+)$' /tmp/native-symbols.txt; then
+            echo 'Unexpected modules in verified release candidate' >&2; exit 1
+          fi
+          strings -a verified/native.elf | grep -Ei '^(OpenSSL [0-9]|expat_[0-9]|ncurses [0-9]|zlib [0-9]|[0-9]+\.[0-9]+\.[0-9]+ [0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]+\.[0-9]+\.[0-9]+, [0-9]+-[A-Za-z]+-[0-9]{4})' \
+            | sort -u > evidence/native-version-strings.txt || true
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/demonbigj781/cosmogguf-runtime@sha256:$IMAGE_DIGEST"
+          docker pull "$image"
+          printf '%s\n' "$image" > evidence/runtime-image.txt
+          docker run --rm --network none -e TARGET_ARCH "$image" bash -ec '
+            cd /opt/runtime
+            printf "Superconfigure revision: "; git rev-parse HEAD
+            printf "Cosmopolitan revision: "; git -C cosmopolitan rev-parse HEAD
+            cc="cosmopolitan/cosmocc/bin/$TARGET_ARCH-unknown-cosmo-cc"
+            "$cc" --version
+            python_path="o/lang/python/build/$TARGET_ARCH/python"
+            "$python_path" -VV
+            "$python_path" -c "import sysconfig; print({k:sysconfig.get_config_var(k) for k in (\"LIBS\",\"SYSLIBS\",\"MODLIBS\",\"CC\",\"CXX\")})"
+            printf "\nKnown native library recipes and versions:\n"
+            for dir in openssl libexpat libuuid ncurses libffi; do
+              awk "/^[A-Z_]+_SRC[[:space:]]*:=/ {print}" "lib/$dir/BUILD.mk"
+            done
+            printf "\nCompiler and runtime notice locations (candidates, not a link manifest):\n"
+            find cosmopolitan/cosmocc o/lang/python "cosmos/$TARGET_ARCH" -maxdepth 7 -type f \
+              \( -iname "LICENSE*" -o -iname "COPYING*" -o -iname "NOTICE*" \) -print | sort
+          ' > evidence/runtime-provenance.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prerelease-runtime-evidence-${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
