@@ -40,3 +40,14 @@ is running the same model fixture bytes through the standalone candidate and
 comparing all tensor values and semantic metadata against the host
 reference, then loading the resulting model with llama.cpp. No Vulkan,
 quantization or full standalone model conversion is claimed by these tests.
+
+### Portable SentencePiece vocabulary probe
+
+The converter's local Llama route needs vocabulary metadata from a
+`tokenizer.model`. The standalone runtime probe stages the schema shipped by
+upstream SentencePiece and reads it using protobuf's pure-Python runtime.
+It checks exact token order, text, scores and raw types against the native
+SentencePiece library with an offline fixture, including byte fallback,
+Unicode and user-defined/control tokens. Empty and truncated files must
+fail. This probe does not implement tokenization, invent GGUF token mappings,
+or make full standalone model conversion operational.

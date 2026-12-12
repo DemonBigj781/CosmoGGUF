@@ -1,5 +1,6 @@
 #include <Python.h>
 #include <stdio.h>
+#include <string.h>
 extern PyObject *PyInit__multiarray_umath(void);
 extern PyObject *PyInit__simd(void);
 extern PyObject *PyInit__pocketfft_umath(void);
@@ -18,7 +19,26 @@ extern PyObject *PyInit__safetensors_rust(void);
 #ifdef COSMOGGUF_RUST_ARM_STAT
 extern int cosmo_gguf_rust_fstat_used(void);
 #endif
-int main(void) {
+static int run_vocab_probe(const char *path) {
+    PyObject *value = PyUnicode_DecodeFSDefault(path);
+    if (!value) { PyErr_Print(); return -1; }
+    int set = PySys_SetObject("_cosmogguf_vocab_path", value);
+    Py_DECREF(value);
+    if (set < 0) { PyErr_Print(); return -1; }
+    return PyRun_SimpleString(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from google.protobuf.internal import api_implementation\n"
+        "from sentencepiece_vocab import read_pieces\n"
+        "assert api_implementation.Type() == 'python'\n"
+        "assert 'sentencepiece' not in sys.modules\n"
+        "pieces = read_pieces(Path(sys._cosmogguf_vocab_path))\n"
+        "print(json.dumps([(p.text, p.score, p.kind) for p in pieces]))\n");
+}
+
+int main(int argc, char **argv) {
+    const int vocab_probe = argc == 3 && strcmp(argv[1], "--probe-vocab") == 0;
+    if (argc != 1 && !vocab_probe) return 2;
     if (PyImport_AppendInittab("safetensors._safetensors_rust", PyInit__safetensors_rust) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._multiarray_umath", PyInit__multiarray_umath) < 0) return 2;
     if (PyImport_AppendInittab("numpy._core._simd", PyInit__simd) < 0) return 2;
@@ -37,6 +57,11 @@ int main(void) {
     fputs("probe: initializing embedded CPython\n", stderr);
     Py_Initialize();
     fputs("probe: CPython initialized\n", stderr);
+    if (vocab_probe) {
+        int rc = run_vocab_probe(argv[2]);
+        if (Py_FinalizeEx() < 0) return 3;
+        return rc != 0;
+    }
     int rc = PyRun_SimpleString(
         "import sys\n"
         "import faulthandler\n"

@@ -3,7 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [Main]
-    paths: ['.github/workflows/gguf-unified.yml', 'ci/gguf-full.c', 'ci/arm64-rust-stat.c']
+    paths:
+      - '.github/workflows/gguf-unified.yml'
+      - 'ci/gguf-full.c'
+      - 'ci/arm64-rust-stat.c'
+      - 'python/sentencepiece_vocab.py'
+      - 'tests/test_sentencepiece_vocab.py'
 permissions:
   contents: read
   actions: read
@@ -69,6 +74,9 @@ jobs:
           git -C probe/llama checkout c47b51df1921e6ae554492f97b79733f7207250a
           python -m pip install --target probe/wheel --no-deps ./probe/llama/gguf-py
           python -m pip install --target probe/wheel --no-deps tqdm==4.67.1 pyyaml==6.0.2
+          python -m pip install --target probe/wheel --no-deps protobuf==4.25.9 sentencepiece==0.2.1
+          cp probe/wheel/sentencepiece/sentencepiece_model_pb2.py probe/wheel/
+          cp python/sentencepiece_vocab.py probe/wheel/
           find probe/wheel -type f -name "*.so" -delete
       - name: Link and initialize static extension
         env:
@@ -125,6 +133,7 @@ jobs:
             "$cxx" /probe/register.o "${bridge[@]}" -L"$prefix/lib" -Wl,--gc-sections -Wl,--start-group $extensions $deps "$st_archive" "$archive" $libs -Wl,--end-group -o /probe/numpy-core.com
             mkdir -p /probe/site
             cp -a /probe/wheel/numpy /probe/wheel/gguf /probe/wheel/tqdm /probe/wheel/yaml /probe/wheel/safetensors /probe/site/
+            cp -a /probe/wheel/google /probe/wheel/sentencepiece_model_pb2.py /probe/wheel/sentencepiece_vocab.py /probe/site/
             test -f /probe/site/numpy/version.py
             test -f /probe/site/numpy/__config__.py
             find /probe/site -type f ! -name "*.py" ! -name "*.pyi" ! -name "py.typed" -delete
@@ -220,9 +229,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: gguf-unified-ape
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install only the native tokenizer oracle and its schema runtime
+        run: python -m pip install protobuf==4.25.9 sentencepiece==0.2.1
       - name: Verify identical executable on native host
         run: |
           sha256sum -c SHA256SUMS
           chmod +x gguf-unified.com
           uname -m
           test "$(env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash -c './gguf-unified.com')" = 'Static Safetensors to GGUF tensor round trip passed'
+      - name: Compare embedded SentencePiece vocabulary against the native oracle
+        env:
+          COSMOGGUF_VOCAB_APE: ./gguf-unified.com
+        run: python tests/test_sentencepiece_vocab.py
