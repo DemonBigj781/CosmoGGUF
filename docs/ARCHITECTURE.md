@@ -25,7 +25,11 @@ types and values (including independent Q/K row order), tokenizer pieces,
 scores and special IDs, and model dimensions. It also checks input files
 remain unchanged and truncated input produces no output. Run it with
 `make test-upstream LLAMA_DIR=/path/to/pinned/llama.cpp` using the host
-dependencies pinned in the reference workflow.
+dependencies pinned in the reference workflow. CI additionally builds
+`llama-simple` from that same revision and requires CPU prompt evaluation on
+both converted fixtures. For local parity set `COSMOGGUF_LLAMA_SIMPLE` to the
+path of that executable. The synthetic weights test load and execution, not
+output quality.
 
 The unified APE has a separate x86-64 and ARM64 smoke test: original
 Safetensors bindings and NumPy load a Safetensors file, and upstream gguf-py

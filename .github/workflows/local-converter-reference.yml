@@ -13,7 +13,7 @@ permissions:
 jobs:
   convert:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,8 +32,18 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
           python -m pip install 'numpy==2.2.6' 'transformers==4.57.6' 'sentencepiece==0.2.3' \
             'protobuf==4.25.9' 'safetensors==0.8.0' 'tqdm==4.70.1' 'PyYAML==6.0.3' 'requests==2.34.2'
-      - name: Verify real local conversion without downloading a model
+      - name: Build pinned CPU runtime for model acceptance
+        run: |
+          cmake -S upstream/llama.cpp -B upstream/llama-build \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_VULKAN=OFF \
+            -DGGML_CUDA=OFF -DGGML_HIP=OFF -DLLAMA_BUILD_COMMON=OFF \
+            -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build upstream/llama-build --target llama-simple --parallel 2
+          test -x upstream/llama-build/bin/llama-simple
+      - name: Verify full model conversion and CPU prompt evaluation offline
         env:
+          COSMOGGUF_LLAMA_SIMPLE: upstream/llama-build/bin/llama-simple
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
         run: make test-upstream

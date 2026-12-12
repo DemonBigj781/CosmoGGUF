@@ -3,6 +3,8 @@
 Run: python tests/test_upstream_conversion.py /path/to/pinned/llama.cpp
 Requires the native upstream conversion dependencies and safetensors to write
 the synthetic fixture. Neither a Hugging Face account nor model download is used.
+Set COSMOGGUF_LLAMA_SIMPLE to the pinned CPU llama-simple executable to require
+real model loading and a prompt evaluation in addition to exact GGUF checks.
 """
 
 import hashlib
@@ -146,6 +148,19 @@ class UpstreamConversion(unittest.TestCase):
                 self.assertEqual(actual.data.shape, expected.shape)
                 np.testing.assert_array_equal(actual.data, expected)
 
+    def assert_runtime_load(self, output):
+        if LLAMA_SIMPLE is None:
+            return
+        result = subprocess.run(
+            [str(LLAMA_SIMPLE), "-m", str(output), "-n", "1", "-ngl", "0", "the fox"],
+            capture_output=True, text=True, timeout=60,
+        )
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        # Generation may immediately produce EOS on synthetic weights. The
+        # summary still follows a successful llama_process call in this build.
+        self.assertRegex(result.stderr, r"(?m)^main: decoded [01] tokens in ", log)
+
     def test_local_llama_safetensors_outputs_gguf(self):
         for kv_heads in (2, 1):
             with self.subTest(kv_heads=kv_heads), tempfile.TemporaryDirectory(prefix="cosmogguf-") as tmp:
@@ -156,6 +171,7 @@ class UpstreamConversion(unittest.TestCase):
                 result = self.run_converter(model, output, root / "empty-hf-home")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_conversion(output, source, vocab, kv_heads)
+                self.assert_runtime_load(output)
                 self.assertEqual({p.name: digest(p) for p in model.iterdir()}, baseline)
 
     def test_truncated_safetensors_cannot_produce_gguf(self):
@@ -172,6 +188,11 @@ class UpstreamConversion(unittest.TestCase):
 
 if __name__ == "__main__":
     llama = Path(sys.argv.pop(1)).resolve()
+    runtime = os.environ.get("COSMOGGUF_LLAMA_SIMPLE")
+    LLAMA_SIMPLE = Path(runtime).resolve() if runtime else None
+    if runtime is not None and (LLAMA_SIMPLE is None or not LLAMA_SIMPLE.is_file()
+                                or not os.access(LLAMA_SIMPLE, os.X_OK)):
+        sys.exit(f"Not an executable llama-simple: {runtime!r}")
     CONVERTER = llama / "convert_hf_to_gguf.py"
     if not CONVERTER.is_file():
         sys.exit(f"Converter not found: {CONVERTER}")
