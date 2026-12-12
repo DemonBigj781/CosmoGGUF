@@ -60,7 +60,16 @@ class PortableConversion(unittest.TestCase):
                                    "general.quantization_version", "general.type"}
                         return {key: field.contents() for key, field in reader.fields.items()
                                 if key in general or key.startswith(("llama.", "tokenizer."))}
-                    self.assertEqual(semantic_fields(actual), semantic_fields(expected))
+                    got, wanted = semantic_fields(actual), semantic_fields(expected)
+                    missing = sorted(wanted.keys() - got.keys())
+                    unexpected = sorted(got.keys() - wanted.keys())
+                    different = {
+                        key: (repr(got[key])[:120], repr(wanted[key])[:120])
+                        for key in sorted(wanted.keys() & got.keys()) if got[key] != wanted[key]
+                    }
+                    self.assertFalse(missing or unexpected or different,
+                                     f"missing={missing}; unexpected={unexpected}; "
+                                     f"different (portable, upstream)={different}")
                     expected_tensors = {tensor.name: tensor.data for tensor in expected.tensors}
                     self.assertEqual(set(expected_tensors), {tensor.name for tensor in actual.tensors})
                     for tensor in actual.tensors:
