@@ -64,6 +64,7 @@ static void print_usage(FILE *stream) {
     fputs("CosmoGGUF 0.1.0-preview\n"
           "Usage: CosmoGGUF.com convert-llama-f32 MODEL_DIRECTORY OUTPUT.gguf\n"
           "       CosmoGGUF.com quantize-llama-q4-0 INPUT.gguf OUTPUT.gguf\n"
+          "       CosmoGGUF.com quantize-llama-q1-0 INPUT.gguf OUTPUT.gguf\n"
           "       CosmoGGUF.com --help | --version\n"
           "Offline preview for small, unsharded dense Llama F32 models.\n", stream);
 }
@@ -81,8 +82,9 @@ int main(int argc, char **argv) {
     const int convert_llama = argc == 4 &&
         (strcmp(argv[1], "convert-llama-f32") == 0 ||
          strcmp(argv[1], "--probe-convert-llama-f32") == 0);
-    const int quantize_llama = argc == 4 && strcmp(argv[1], "quantize-llama-q4-0") == 0;
-    if (argc != 1 && !vocab_probe && !convert_llama && !quantize_llama) {
+    const int quantize_llama_q4 = argc == 4 && strcmp(argv[1], "quantize-llama-q4-0") == 0;
+    const int quantize_llama_q1 = argc == 4 && strcmp(argv[1], "quantize-llama-q1-0") == 0;
+    if (argc != 1 && !vocab_probe && !convert_llama && !quantize_llama_q4 && !quantize_llama_q1) {
         print_usage(stderr);
         return 2;
     }
@@ -109,8 +111,9 @@ int main(int argc, char **argv) {
         if (Py_FinalizeEx() < 0) return 3;
         return rc != 0;
     }
-    if (convert_llama || quantize_llama) {
-        const char *module = convert_llama ? "local_llama_f32" : "local_llama_q4";
+    if (convert_llama || quantize_llama_q4 || quantize_llama_q1) {
+        const char *module = convert_llama ? "local_llama_f32" :
+                             (quantize_llama_q4 ? "local_llama_q4" : "local_llama_q1");
         int rc = run_llama_command(module, argv[2], argv[3]);
         if (Py_FinalizeEx() < 0) return 3;
 #ifdef COSMOGGUF_RUST_ARM_STAT
