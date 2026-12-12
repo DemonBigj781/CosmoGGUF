@@ -11,6 +11,8 @@ on:
       - 'python/local_llama_f32.py'
       - 'patches/llama-shared-attention-layout.patch'
       - 'tests/test_portable_conversion.py'
+      - 'tests/test_preview_cli.sh'
+      - 'docs/STANDALONE-PREVIEW.md'
       - 'tests/test_upstream_conversion.py'
       - 'upstream.lock'
       - 'tests/test_sentencepiece_vocab.py'
@@ -252,9 +254,12 @@ jobs:
           chmod +x gguf-unified.com
           uname -m
           test "$(env -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 bash -c './gguf-unified.com')" = 'Static Safetensors to GGUF tensor round trip passed'
+          mv gguf-unified.com CosmoGGUF.com
+      - name: Verify downloadable CLI contract
+        run: bash tests/test_preview_cli.sh verified-ape/CosmoGGUF.com
       - name: Compare embedded SentencePiece vocabulary against the native oracle
         env:
-          COSMOGGUF_VOCAB_APE: ./verified-ape/gguf-unified.com
+          COSMOGGUF_VOCAB_APE: ./verified-ape/CosmoGGUF.com
         run: python tests/test_sentencepiece_vocab.py
 
       - name: Fetch unchanged pinned llama.cpp for verification
@@ -270,7 +275,7 @@ jobs:
           python -m pip install numpy==2.2.6 safetensors==0.5.3 tqdm==4.67.1 pyyaml==6.0.2 requests==2.34.2
       - name: Verify complete portable F32 model bytes on both native runners
         env:
-          COSMOGGUF_CONVERTER_APE: ./verified-ape/gguf-unified.com
+          COSMOGGUF_CONVERTER_APE: ./verified-ape/CosmoGGUF.com
         run: python tests/test_portable_conversion.py upstream/llama.cpp
       - name: Build the pinned reference CPU runtime and dependencies
         if: runner.arch == 'X64'
@@ -287,9 +292,37 @@ jobs:
       - name: Compare with upstream and evaluate a prompt from portable output
         if: runner.arch == 'X64'
         env:
-          COSMOGGUF_CONVERTER_APE: ./verified-ape/gguf-unified.com
+          COSMOGGUF_CONVERTER_APE: ./verified-ape/CosmoGGUF.com
           COSMOGGUF_LLAMA_SIMPLE: upstream/llama-build/bin/llama-simple
           COSMOGGUF_COMPARE_UPSTREAM: "1"
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
         run: python tests/test_portable_conversion.py upstream/llama.cpp
+
+  package-preview:
+    needs: [verify-unified]
+    if: github.ref == 'refs/heads/Main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gguf-unified-ape
+          path: verified-ape
+      - name: Package the verified binary without rebuilding
+        run: |
+          (cd verified-ape && sha256sum -c SHA256SUMS)
+          mkdir preview
+          install -m 0755 verified-ape/gguf-unified.com preview/CosmoGGUF.com
+          cmp verified-ape/gguf-unified.com preview/CosmoGGUF.com
+          install -m 0644 docs/STANDALONE-PREVIEW.md preview/README.md
+          git rev-parse HEAD > preview/REVISION
+          cd preview
+          sha256sum CosmoGGUF.com > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          bash ../tests/test_preview_cli.sh CosmoGGUF.com
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cosmogguf-0.1.0-preview
+          path: preview/
+          if-no-files-found: error

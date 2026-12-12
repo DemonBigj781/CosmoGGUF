@@ -25,7 +25,7 @@ class PortableConversion(unittest.TestCase):
             env.pop("PYTHONPATH", None)
             env.pop("PYTHONHOME", None)
             cmd = ["bash", "-c", '"$@"', "cosmogguf-test", str(APE),
-                   "--probe-convert-llama-f32"]
+                   "convert-llama-f32"]
         else:
             cmd = [sys.executable, str(REPO / "python/local_llama_f32.py")]
         return subprocess.run(
