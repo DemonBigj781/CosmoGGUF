@@ -18,4 +18,21 @@ Vulkan-first for operations supported by upstream GGML Vulkan, CPU fallback for 
 5. Self-contained APE packaging and cross-platform validation.
 
 ## Status
-No upstream conversion or portable packaging verified yet.
+The pinned llama.cpp converter has a host-only, offline reference test.
+It converts synthetic one-layer Llama models with equal and grouped-query
+head counts. The fixture contract checks all 12 tensor names, shapes, F32
+types and values (including independent Q/K row order), tokenizer pieces,
+scores and special IDs, and model dimensions. It also checks input files
+remain unchanged and truncated input produces no output. Run it with
+`make test-upstream LLAMA_DIR=/path/to/pinned/llama.cpp` using the host
+dependencies pinned in the reference workflow.
+
+The unified APE has a separate x86-64 and ARM64 smoke test: original
+Safetensors bindings and NumPy load a Safetensors file, and upstream gguf-py
+writes and reads its tensor. That verifies transport, not full conversion.
+The host converter still depends on Torch, Transformers and the relevant
+tokenizer implementation even with model downloads disabled. The next gate
+is running the same model fixture bytes through the standalone candidate and
+comparing all tensor values and semantic metadata against the host
+reference, then loading the resulting model with llama.cpp. No Vulkan,
+quantization or full standalone model conversion is claimed by these tests.

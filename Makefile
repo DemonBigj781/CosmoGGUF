@@ -14,3 +14,8 @@ test-ape: all
 	$(PYTHON) tests/smoke.py ./CosmoGGUF.com
 clean:
 	rm -f CosmoGGUF.com CosmoGGUF-native
+
+.PHONY: test-upstream
+LLAMA_DIR ?= upstream/llama.cpp
+test-upstream:
+	$(PYTHON) tests/test_upstream_conversion.py "$(LLAMA_DIR)"
